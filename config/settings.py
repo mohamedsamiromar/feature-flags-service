@@ -4,6 +4,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from config.env import parse_num_proxies
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Load .env from project root (no-op when vars are already in the environment,
@@ -155,6 +157,11 @@ REST_FRAMEWORK = {
         # request budget still bounds the row count an SDK can queue.
         "impressions": os.getenv("THROTTLE_RATE_IMPRESSIONS", "600/minute"),
     },
+    # Trusted proxy hops in front of the app server; throttles key on the
+    # client IP these hops report. Too low and every caller shares the proxy's
+    # budget, which is loud. Too high and `X-Forwarded-For` entries the caller
+    # wrote become the identity, which is silent. So 0 when unsure.
+    "NUM_PROXIES": parse_num_proxies(os.getenv("NUM_PROXIES")),
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.LimitOffsetPagination",
     "PAGE_SIZE": 50,
     "EXCEPTION_HANDLER": "config.exception_handler.api_exception_handler",

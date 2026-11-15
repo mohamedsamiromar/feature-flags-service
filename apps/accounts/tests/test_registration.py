@@ -10,6 +10,7 @@ import pytest
 from django.conf import settings
 from django.core.cache import cache
 from rest_framework import status
+from rest_framework.settings import api_settings
 
 from apps.accounts.models import User
 from apps.environment.models import Environment
@@ -294,3 +295,88 @@ def test_registration_is_throttled(api_client):
         URL, {"username": "burst-extra", "password": VALID["password"]}, format="json"
     )
     assert blocked.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+
+
+def _burst_size(scope):
+    """The configured rate's request count, or a skip if bursting it is too slow.
+
+    These tests burst the real rate rather than override it (see above), so a
+    huge value set through the environment would make them crawl.
+    """
+    count = int(settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"][scope].split("/")[0])
+    if count > 500:
+        pytest.skip(
+            f"THROTTLE_RATE_{scope.upper()} allows {count} requests; too many to burst"
+        )
+    return count
+
+
+@pytest.mark.django_db
+def test_rotating_x_forwarded_for_is_still_throttled(api_client):
+    """A caller-supplied `X-Forwarded-For` must not pick the throttle identity.
+
+    With `NUM_PROXIES` unset, DRF keys on the whole header, so a fresh value per
+    request is a fresh budget.
+    """
+    rate = _burst_size("registration")
+
+    for i in range(rate):
+        ok = api_client.post(
+            URL,
+            {"username": f"xff{i}", "password": VALID["password"]},
+            format="json",
+            HTTP_X_FORWARDED_FOR=f"192.0.2.{i + 1}",
+        )
+        assert ok.status_code == status.HTTP_201_CREATED, f"request {i} was rejected"
+
+    blocked = api_client.post(
+        URL,
+        {"username": "xff-extra", "password": VALID["password"]},
+        format="json",
+        HTTP_X_FORWARDED_FOR=f"192.0.2.{rate + 1}",
+    )
+    assert blocked.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+
+
+@pytest.mark.django_db
+def test_rightmost_trusted_hop_is_the_identity(api_client, settings):
+    """Behind one proxy, the entry it appended is the identity, not the caller's.
+
+    `NUM_PROXIES` can be overridden here, unlike the rates: `get_ident` reads
+    `api_settings` per call, and `setting_changed` reloads them. The copy is
+    shallow, so the rates dict the throttle classes captured is untouched.
+    """
+    settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, "NUM_PROXIES": 1}
+    rate = _burst_size("registration")
+
+    for i in range(rate):
+        ok = api_client.post(
+            URL,
+            {"username": f"hop{i}", "password": VALID["password"]},
+            format="json",
+            HTTP_X_FORWARDED_FOR=f"198.51.100.{i + 1}, 192.0.2.1",
+        )
+        assert ok.status_code == status.HTTP_201_CREATED, f"request {i} was rejected"
+
+    blocked = api_client.post(
+        URL,
+        {"username": "hop-extra", "password": VALID["password"]},
+        format="json",
+        HTTP_X_FORWARDED_FOR=f"198.51.100.{rate + 1}, 192.0.2.1",
+    )
+    assert blocked.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+
+    other_client = api_client.post(
+        URL,
+        {"username": "hop-other", "password": VALID["password"]},
+        format="json",
+        HTTP_X_FORWARDED_FOR=f"198.51.100.{rate + 1}, 192.0.2.2",
+    )
+    assert other_client.status_code == status.HTTP_201_CREATED
+
+
+def test_num_proxies_is_never_none():
+    """None makes DRF key on the whole caller-supplied `X-Forwarded-For`."""
+    for value in (settings.REST_FRAMEWORK["NUM_PROXIES"], api_settings.NUM_PROXIES):
+        assert isinstance(value, int)
+        assert value >= 0
