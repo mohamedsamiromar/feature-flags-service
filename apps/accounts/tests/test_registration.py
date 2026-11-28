@@ -312,12 +312,13 @@ def _burst_size(scope):
 
 
 @pytest.mark.django_db
-def test_rotating_x_forwarded_for_is_still_throttled(api_client):
+def test_rotating_x_forwarded_for_is_still_throttled(api_client, settings):
     """A caller-supplied `X-Forwarded-For` must not pick the throttle identity.
 
-    With `NUM_PROXIES` unset, DRF keys on the whole header, so a fresh value per
-    request is a fresh budget.
+    Guards against `NUM_PROXIES` regressing to None: DRF would then key on the
+    whole header, so a fresh value per request would be a fresh budget.
     """
+    settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, "NUM_PROXIES": 0}
     rate = _burst_size("registration")
 
     for i in range(rate):

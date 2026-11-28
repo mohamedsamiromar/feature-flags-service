@@ -38,6 +38,25 @@ A `sdk_cli_` key ships to browsers, so it is public. It reaches only flags with
   live browser SDKs kept working.
 - How the engine filters is in [evaluation.md](evaluation.md) → `client_side_only`.
 
+## Throttling
+
+Every view in `apps.sdk.views` uses `SDKKeyRateThrottle` (`apps/sdk_keys/throttling.py`),
+and `test_every_sdk_view_uses_the_sdk_key_throttle` fails if one doesn't. Why each key
+type keys where it does is in [ADR 0019](../../docs/adr/0019-throttle-identity.md).
+
+- A server key is throttled on the key alone. One backend gets one budget, however many
+  hosts or networks it runs on, and tenants behind one egress IP don't share.
+- A client key is throttled on the key **and** the caller's IP. The key is public, so a
+  key-only budget would let whoever lifts it from a page 429 every real browser on it.
+- That IP half rests on `NUM_PROXIES`. Too low, and every browser shares the proxy's IP,
+  which brings back the lockout. Too high, and the caller picks the IP.
+- The identity uses `SDKKey.pk`, never the raw key or its hash (invariant 1).
+- If `request.auth` isn't an `SDKKey`, the throttle falls back to the IP. It is
+  unreachable over HTTP today, and it is a fail-closed guard: returning `None` would mean
+  "don't throttle". Don't remove it as redundant.
+- A bad key gets 401 before any throttle runs, so failed authentication is unbounded for
+  now.
+
 ## Secure mode
 
 `Environment.secure_mode` makes a client key prove its backend vouched for the user:

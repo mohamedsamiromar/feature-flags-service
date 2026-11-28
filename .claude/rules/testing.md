@@ -43,6 +43,10 @@ def test_flag_create(auth_client, base):
   (currently defined in `apps/sdk/tests/test_impressions.py`). Without it, `.delay()` hands
   the batch to the real broker, and the worker writes it to the *development* database, so
   the assertion silently checks nothing.
+- Throttle tests burst the **real** configured rate from
+  `settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]` and skip above 500. A rate can't be
+  overridden, because `SimpleRateThrottle.THROTTLE_RATES` is bound at import. `NUM_PROXIES`
+  can: `settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, "NUM_PROXIES": n}`.
 
 ## Query counts
 

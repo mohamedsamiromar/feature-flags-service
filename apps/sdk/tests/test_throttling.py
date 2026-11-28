@@ -114,8 +114,11 @@ def test_two_client_keys_from_one_ip_have_independent_budgets(api_client, client
 
 
 @pytest.mark.django_db
-def test_client_key_rotating_x_forwarded_for_is_still_throttled(api_client, client_keys):
+def test_client_key_rotating_x_forwarded_for_is_still_throttled(
+    api_client, client_keys, settings
+):
     """The IP half of a client key's identity can't be chosen by the caller."""
+    settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, "NUM_PROXIES": 0}
     key, _ = client_keys
     rate = _burst_size("evaluation_bulk")
 

@@ -1,5 +1,5 @@
 ---
-name: ship
+name: ff-ship
 description: Pre-merge gate for the current branch. Full test suite, ruff, both --check commands, /review-diff and /docs-sync, then a proposed commit message and PR text. Commits only after the user confirms, then pushes the branch (never main) and opens the PR. The user reviews and merges.
 argument-hint: "[issue #]"
 disable-model-invocation: true

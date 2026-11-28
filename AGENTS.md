@@ -124,12 +124,14 @@ status, so views need no `try/except`.
 15. Nobody joins an organization without consent: a `Membership` comes only from an accepted `Invitation`, re-checked at accept time.
 16. A client SDK key reaches only `client_side_available` flags, and a hidden flag is indistinguishable from a missing one. New flags start hidden.
 17. In a secure-mode environment, a client key can't evaluate a user id without a valid HMAC from the customer's backend. The secret is never serialized or audited.
+18. A throttle identity is never caller-chosen: `NUM_PROXIES` is explicit, and SDK endpoints throttle on the key, plus the IP for client keys. IP normalisation (IPv6 /64, ports) pending; see ADR 0019.
 
 ## Configuration
 
 All configuration comes from `.env` (see `.env.example`), and there are no hardcoded
 secrets. Key variables: `SECRET_KEY`, `DB_*`, `REDIS_PASSWORD`, `REDIS_URL`,
-`FLAG_CACHE_TTL`, `THROTTLE_RATE_EVALUATION`, `THROTTLE_RATE_EVALUATION_BULK`.
+`FLAG_CACHE_TTL`, `THROTTLE_RATE_EVALUATION`, `THROTTLE_RATE_EVALUATION_BULK`,
+`NUM_PROXIES`.
 
 ## Where the details live
 
