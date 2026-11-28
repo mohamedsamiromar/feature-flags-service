@@ -21,7 +21,7 @@ enough of the surrounding code to judge each change; never review a hunk in isol
 
 Check, in this order:
 
-1. **The 17 key invariants** in `AGENTS.md`. Name the invariant number in each finding.
+1. **The key invariants** in `AGENTS.md`. Name the invariant number in each finding.
 2. **Layering.** ORM (`.objects`, `.filter(`, `.select_related`, …) only in `queries.py`.
    No business logic in views or serializers. Cross-entity checks belong in the service.
    An `update_*` service method takes `<entity>_key`, never `key`.

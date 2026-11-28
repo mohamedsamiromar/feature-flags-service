@@ -23,6 +23,7 @@ a decision that changes gets a new record, and the old one is marked superseded.
 | [0016](0016-boolean-flags-auto-wired.md) | Boolean flags auto-wired on creation | Accepted |
 | [0017](0017-three-layer-numeric-validation.md) | Numeric constraints validated at three layers | Accepted |
 | [0018](0018-server-sdks-download-the-ruleset.md) | Server SDKs download the ruleset, pinned by conformance vectors | Accepted |
+| [0019](0019-throttle-identity.md) | Throttle identity: trusted proxy hops, the SDK key as principal | Accepted |
 
 Sources: the decision sections of the former `MEMORY.md`, README → Design decisions, and
 SDK_CONFIG_SPEC §1.

@@ -17,7 +17,7 @@ touches. Read the code the plan names; don't trust its description of that code.
 
 Check the plan for:
 
-1. **Missed invariants.** Go through the 17 key invariants in `AGENTS.md` and the
+1. **Missed invariants.** Go through the key invariants in `AGENTS.md` and the
    matching rule files. Flag any the plan's changes touch but don't mention, especially
    cache invalidation after commit (`cache.md`), membership scoping and FK ownership on
    create *and* update (`tenancy.md`), `log_delete` for deletes (`audit.md`), and fail

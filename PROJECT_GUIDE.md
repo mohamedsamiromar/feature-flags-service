@@ -359,7 +359,8 @@ The targeting *configuration* API. Querysets are scoped by project membership.
 ### 5.8 SDK — `/api/v1/sdk/`
 
 The product's whole reason to exist. All four endpoints authenticate with
-`SDKKeyAuthentication` and carry their own `ScopedRateThrottle` scope.
+`SDKKeyAuthentication` and carry their own scope, throttled on the SDK key (plus the
+caller's IP for client keys).
 
 | Endpoint | Why / idea | Services & models |
 | --- | --- | --- |
@@ -474,7 +475,7 @@ eval-log APIs.
 **Infra** — `/healthz` DB+Redis probe; env-var config; `CONN_MAX_AGE`; compound indexes;
 Docker Compose; Postman collection.
 
-**553 tests** covering all of the above.
+**663 tests** covering all of the above.
 
 ---
 

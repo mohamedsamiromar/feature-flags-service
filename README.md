@@ -167,7 +167,7 @@ Every result carries a `result` value (boolean, string, number, or JSON object) 
 - **SDK key authentication** — `SDKKeyAuthentication` validates the `X-SDK-Key` header against the stored hash.
 - **Membership scoping** — every dashboard queryset is filtered by project membership, and services assert role before mutating.
 - **Three-layer numeric validation** — `rollout_percentage` (flag and rule) is enforced at the serializer, the model validator, and a PostgreSQL `CheckConstraint`.
-- **Rate limiting** — the evaluate endpoints have dedicated `ScopedRateThrottle` scopes: `evaluation` (default 1,000/min) for the per-flag endpoint and `evaluation_bulk` (default 120/min) for the bulk one, which resolves an entire environment per call. Both configurable.
+- **Rate limiting** — each SDK endpoint has its own scope (`evaluation`, `evaluation_bulk`, `config_download`, `impressions`), alongside `registration` and the `anon`/`user` defaults. SDK budgets are per key, and also per caller IP for client keys; the IP comes from `NUM_PROXIES` trusted hops, so a caller can't choose it when `NUM_PROXIES` is set correctly. Every rate is configurable.
 
 ### Observability & audit
 
@@ -542,7 +542,7 @@ Compose publishes host ports **8000** (web), **5434** (PostgreSQL) and **6379** 
 docker compose run --rm web pytest
 ```
 
-647 tests.
+663 tests.
 
 ---
 

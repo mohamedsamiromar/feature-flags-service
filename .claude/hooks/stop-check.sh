@@ -7,7 +7,7 @@
 #   1. makemigrations --check
 #   2. generate_conformance_vectors --check, if an edited file is under
 #      apps/evaluation, targeting, segments, rules or flags
-#   3. pytest for the apps of the edited files only (the full suite is /ship's)
+#   3. pytest for the apps of the edited files only (the full suite is /ff-ship's)
 #
 # Everything runs through `docker compose run --rm -T web`, so this script
 # never reads .env. A failure blocks the stop with the failing output. A pass

@@ -1,6 +1,5 @@
 from rest_framework import status
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.environment.services import SecureModeService
@@ -17,6 +16,7 @@ from apps.sdk.serializers import (
 )
 from apps.sdk_keys.authentication import SDKKeyAuthentication
 from apps.sdk_keys.permissions import HasSDKKey, HasServerSDKKey
+from apps.sdk_keys.throttling import SDKKeyRateThrottle
 
 _eval_service = FlagEvaluationService()
 _secure_mode = SecureModeService()
@@ -35,7 +35,7 @@ class SDKEvaluateFlagView(APIView):
 
     authentication_classes = [SDKKeyAuthentication]
     permission_classes = [HasSDKKey]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SDKKeyRateThrottle]
     throttle_scope = "evaluation"
 
     def post(self, request):
@@ -102,7 +102,7 @@ class SDKEvaluateAllFlagsView(APIView):
 
     authentication_classes = [SDKKeyAuthentication]
     permission_classes = [HasSDKKey]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SDKKeyRateThrottle]
     # Its own scope: one bulk call does the work of N single evaluations, so it
     # must not share the per-flag endpoint's budget.
     throttle_scope = "evaluation_bulk"
@@ -172,7 +172,7 @@ class SDKConfigView(APIView):
 
     authentication_classes = [SDKKeyAuthentication]
     permission_classes = [HasServerSDKKey]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SDKKeyRateThrottle]
     throttle_scope = "config_download"
 
     # A polling SDK is told how often to ask, so every SDK does not invent its
@@ -257,7 +257,7 @@ class SDKImpressionsView(APIView):
 
     authentication_classes = [SDKKeyAuthentication]
     permission_classes = [HasSDKKey]
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [SDKKeyRateThrottle]
     throttle_scope = "impressions"
 
     def post(self, request):
