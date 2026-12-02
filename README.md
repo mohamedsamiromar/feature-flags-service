@@ -30,11 +30,11 @@ This is a personal project, not a hosted service. See [Known gaps](#known-gaps) 
   └────────┬────────┘                     │
            └──────────────┬───────────────┘
                           │
-           ┌──────────────▼──────────────┐
-           │        Redis Cache          │
-           │ flags:{project}:{env}:{key} │
-           │  TTL: 300s (configurable)   │
-           └──────────────┬──────────────┘
+         ┌────────────────▼────────────────┐
+         │           Redis Cache           │
+         │flags:{project}:{env}:{gen}:{key}│
+         │    TTL: 300s (configurable)     │
+         └────────────────┬────────────────┘
                           │ cache miss
                  ┌────────▼────────┐
                  │   PostgreSQL    │
@@ -191,99 +191,102 @@ Import the [Postman collection](feature_flags.postman_collection.json) to explor
 Flags, environments, and segments are addressed under their project.
 
 ```text
-POST   /api/v1/auth/register/                        Create an account + personal org, project, envs
-POST   /api/v1/auth/token/                           Obtain access + refresh token
-POST   /api/v1/auth/token/refresh/                   Rotate access token
-POST   /api/v1/auth/token/blacklist/                 Log out (revoke a refresh token)
+POST   /api/v1/auth/register/                                Create an account + personal org, project, envs
+POST   /api/v1/auth/token/                                   Obtain access + refresh token
+POST   /api/v1/auth/token/refresh/                           Rotate access token
+POST   /api/v1/auth/token/blacklist/                         Log out (revoke a refresh token)
 
-GET    /api/v1/organizations/                        List your organizations
-POST   /api/v1/organizations/                        Create an organization
-GET    /api/v1/organizations/{slug}/                 Retrieve an organization
-DELETE /api/v1/organizations/{slug}/                 Delete (owner only)
-GET    /api/v1/organizations/{slug}/members/         List members
-PATCH  /api/v1/organizations/{slug}/members/{user}/  Change a member's role (admin+)
-DELETE /api/v1/organizations/{slug}/members/{user}/  Remove a member (admin+)
-GET    /api/v1/organizations/{slug}/invitations/     Pending invitations (admin+)
-POST   /api/v1/organizations/{slug}/invitations/     Invite by username (admin+)
-DELETE /api/v1/organizations/{slug}/invitations/{id}/ Revoke an invitation (admin+)
-GET    /api/v1/invitations/                          Your pending invitations
-POST   /api/v1/invitations/{id}/accept/              Join the organization
-POST   /api/v1/invitations/{id}/decline/             Decline
+GET    /api/v1/organizations/                                List your organizations
+POST   /api/v1/organizations/                                Create an organization
+GET    /api/v1/organizations/{slug}/                         Retrieve an organization
+DELETE /api/v1/organizations/{slug}/                         Delete (owner only)
+GET    /api/v1/organizations/{slug}/members/                 List members
+PATCH  /api/v1/organizations/{slug}/members/{user}/          Change a member's role (admin+)
+DELETE /api/v1/organizations/{slug}/members/{user}/          Remove a member (admin+)
+GET    /api/v1/organizations/{slug}/invitations/             Pending invitations (admin+)
+POST   /api/v1/organizations/{slug}/invitations/             Invite by username (admin+)
+DELETE /api/v1/organizations/{slug}/invitations/{id}/        Revoke an invitation (admin+)
+GET    /api/v1/invitations/                                  Your pending invitations
+POST   /api/v1/invitations/{id}/accept/                      Join the organization
+POST   /api/v1/invitations/{id}/decline/                     Decline
 
-GET    /api/v1/projects/                             List projects you can see
-POST   /api/v1/projects/                             Create a project (admin+)
-GET    /api/v1/projects/{key}/                       Retrieve a project
-DELETE /api/v1/projects/{key}/                       Delete a project (admin+)
+GET    /api/v1/projects/                                     List projects you can see
+POST   /api/v1/projects/                                     Create a project (admin+)
+GET    /api/v1/projects/{key}/                               Retrieve a project
+DELETE /api/v1/projects/{key}/                               Delete a project (admin+)
 
-GET    /api/v1/projects/{pk}/flags/                  List flags (?include_archived=true)
-POST   /api/v1/projects/{pk}/flags/                  Create a flag
-GET    /api/v1/projects/{pk}/flags/{key}/            Retrieve a flag
-PATCH  /api/v1/projects/{pk}/flags/{key}/            Update a flag (409 if archived)
-DELETE /api/v1/projects/{pk}/flags/{key}/            Delete a flag
-POST   /api/v1/projects/{pk}/flags/{key}/toggle/     Flip one environment's kill switch
-POST   /api/v1/projects/{pk}/flags/{key}/archive/    Archive a flag
-POST   /api/v1/projects/{pk}/flags/{key}/unarchive/  Unarchive a flag
+GET    /api/v1/projects/{project_key}/flags/                 List flags (?include_archived=true)
+POST   /api/v1/projects/{project_key}/flags/                 Create a flag
+GET    /api/v1/projects/{project_key}/flags/{key}/           Retrieve a flag
+PATCH  /api/v1/projects/{project_key}/flags/{key}/           Update a flag (409 if archived)
+DELETE /api/v1/projects/{project_key}/flags/{key}/           Delete a flag
+POST   /api/v1/projects/{project_key}/flags/{key}/toggle/    Flip one environment's kill switch
+POST   /api/v1/projects/{project_key}/flags/{key}/archive/   Archive a flag
+POST   /api/v1/projects/{project_key}/flags/{key}/unarchive/ Unarchive a flag
 
-GET    .../flags/{key}/variations/                   List variations
-POST   .../flags/{key}/variations/                   Create a variation
-PATCH  .../flags/{key}/variations/{id}/              Update a variation
-DELETE .../flags/{key}/variations/{id}/              Delete a variation
+GET    .../flags/{key}/variations/                           List variations
+POST   .../flags/{key}/variations/                           Create a variation
+PATCH  .../flags/{key}/variations/{id}/                      Update a variation
+DELETE .../flags/{key}/variations/{id}/                      Delete a variation
 
-GET    .../flags/{key}/targets/                      List individual user targets
-PUT    .../flags/{key}/targets/                      Pin a user to a variation (upsert)
-DELETE .../flags/{key}/targets/{user_key}/           Remove a target
+GET    .../flags/{key}/targets/                              List individual user targets
+PUT    .../flags/{key}/targets/                              Pin a user to a variation (upsert)
+DELETE .../flags/{key}/targets/{user_key}/                   Remove a target
 
-GET    .../flags/{key}/prerequisites/                List prerequisite gates
-PUT    .../flags/{key}/prerequisites/                Add or update a gate (upsert)
-DELETE .../flags/{key}/prerequisites/{flag_key}/     Remove a gate
+GET    .../flags/{key}/prerequisites/                        List prerequisite gates
+PUT    .../flags/{key}/prerequisites/                        Add or update a gate (upsert)
+DELETE .../flags/{key}/prerequisites/{flag_key}/             Remove a gate
 
-GET    .../flags/{key}/versions/                     List versions (newest first)
-GET    .../flags/{key}/versions/{n}/                 Retrieve one snapshot
-POST   .../flags/{key}/versions/{n}/rollback/        Restore that snapshot
+GET    .../flags/{key}/versions/                             List versions (newest first)
+GET    .../flags/{key}/versions/{n}/                         Retrieve one snapshot
+POST   .../flags/{key}/versions/{n}/rollback/                Restore that snapshot
 
-GET    /api/v1/projects/{pk}/segments/               List segments
-POST   /api/v1/projects/{pk}/segments/               Create a segment
-GET    /api/v1/projects/{pk}/segments/{key}/         Retrieve a segment
-PATCH  /api/v1/projects/{pk}/segments/{key}/         Update name/description
-DELETE /api/v1/projects/{pk}/segments/{key}/         Delete (409 if referenced)
-GET    .../segments/{key}/targets/                   List named members
-PUT    .../segments/{key}/targets/                   Include or exclude a user (upsert)
-DELETE .../segments/{key}/targets/{user_key}/        Remove a named member
-GET    .../segments/{key}/rules/                     List attribute rules
-POST   .../segments/{key}/rules/                     Add an attribute rule
-PATCH  .../segments/{key}/rules/{id}/                Update a rule
-DELETE .../segments/{key}/rules/{id}/                Delete a rule
+GET    /api/v1/projects/{project_key}/segments/              List segments
+POST   /api/v1/projects/{project_key}/segments/              Create a segment
+GET    /api/v1/projects/{project_key}/segments/{key}/        Retrieve a segment
+PATCH  /api/v1/projects/{project_key}/segments/{key}/        Update name/description
+DELETE /api/v1/projects/{project_key}/segments/{key}/        Delete (409 if referenced)
+GET    .../segments/{key}/targets/                           List named members
+PUT    .../segments/{key}/targets/                           Include or exclude a user (upsert)
+DELETE .../segments/{key}/targets/{user_key}/                Remove a named member
+GET    .../segments/{key}/rules/                             List attribute rules
+POST   .../segments/{key}/rules/                             Add an attribute rule
+PATCH  .../segments/{key}/rules/{id}/                        Update a rule
+DELETE .../segments/{key}/rules/{id}/                        Delete a rule
 
-GET    /api/v1/rules/                                List targeting rules
-POST   /api/v1/rules/                                Create a targeting rule
-GET    /api/v1/rules/{id}/                           Retrieve a rule
-PATCH  /api/v1/rules/{id}/                           Update a rule
-DELETE /api/v1/rules/{id}/                           Delete a rule
+GET    /api/v1/rules/                                        List targeting rules
+POST   /api/v1/rules/                                        Create a targeting rule
+GET    /api/v1/rules/{id}/                                   Retrieve a rule
+PATCH  /api/v1/rules/{id}/                                   Update a rule
+DELETE /api/v1/rules/{id}/                                   Delete a rule
 
-GET    /api/v1/projects/{pk}/environments/           List environments
-POST   /api/v1/projects/{pk}/environments/           Create an environment
-GET    /api/v1/projects/{pk}/environments/{id}/      Retrieve an environment
-DELETE /api/v1/projects/{pk}/environments/{id}/      Delete (cascades keys + states)
-GET    .../environments/{id}/flags/                  List per-environment flag states
-PATCH  .../environments/{id}/flags/{flag_id}/        Update flag state for this env
-GET    .../environments/{id}/secure-mode/            Secure-mode state + secret (member+)
-PATCH  .../environments/{id}/secure-mode/            {"enabled": true|false} (member+)
-POST   .../environments/{id}/secure-mode/rotate/     New secure-mode secret (member+)
+GET    /api/v1/projects/{project_key}/environments/          List environments
+POST   /api/v1/projects/{project_key}/environments/          Create an environment
+GET    /api/v1/projects/{project_key}/environments/{id}/     Retrieve an environment
+DELETE /api/v1/projects/{project_key}/environments/{id}/     Delete (cascades keys + states)
+GET    .../environments/{id}/flags/                          List per-environment flag states
+PATCH  .../environments/{id}/flags/{flag_id}/                Update flag state for this env
+GET    .../environments/{id}/secure-mode/                    Secure-mode state + secret (member+)
+PATCH  .../environments/{id}/secure-mode/                    {"enabled": true|false} (member+)
+POST   .../environments/{id}/secure-mode/rotate/             New secure-mode secret (member+)
 
-POST   /api/v1/sdk-keys/                             Create (returns full key once)
-GET    /api/v1/sdk-keys/                             List (prefix only)
-GET    /api/v1/sdk-keys/{id}/                        Retrieve a key
-POST   /api/v1/sdk-keys/{id}/revoke/                 Deactivate a key
-POST   /api/v1/sdk-keys/{id}/rotate/                 Revoke + issue replacement
+POST   /api/v1/sdk-keys/                                     Create (returns full key once)
+GET    /api/v1/sdk-keys/                                     List (prefix only)
+GET    /api/v1/sdk-keys/{id}/                                Retrieve a key
+POST   /api/v1/sdk-keys/{id}/revoke/                         Deactivate a key
+POST   /api/v1/sdk-keys/{id}/rotate/                         Revoke + issue replacement
 
-POST   /api/v1/sdk/evaluate/                         Evaluate one flag (SDK key auth)
-POST   /api/v1/sdk/flags/evaluate/                   Evaluate every flag in the environment
+POST   /api/v1/sdk/evaluate/                                 Evaluate one flag (SDK key auth)
+POST   /api/v1/sdk/flags/evaluate/                           Evaluate every flag in the environment (client keys get client-side flags only)
+GET    /api/v1/sdk/flags/config/                             Download the raw ruleset (server keys, ETag)
+POST   /api/v1/sdk/impressions/                              Report flags an SDK evaluated locally
 
-GET    /api/v1/evaluation/logs/                      List past evaluation logs
-GET    /api/v1/audit/                                List audit log entries
-GET    /api/v1/audit/{id}/                           Retrieve a single audit entry
+GET    /api/v1/evaluation/logs/                              List past evaluation logs
+GET    /api/v1/evaluation/logs/{id}/                         Retrieve one evaluation log
+GET    /api/v1/audit/                                        List audit log entries
+GET    /api/v1/audit/{id}/                                   Retrieve a single audit entry
 
-GET    /healthz/                                     Database + Redis liveness probe (no auth)
+GET    /healthz/                                             Database + Redis liveness probe (no auth)
 ```
 
 ### SDK evaluate
@@ -524,15 +527,15 @@ docker compose exec web python manage.py createsuperuser
 
 The `migrate` step is required — `docker compose up` does not run migrations.
 
-There is no self-serve signup endpoint yet, so the first user comes from `createsuperuser`. Existing users are given a personal organization and a default project by migration, and new organizations are created through the API.
+Accounts come from `POST /api/v1/auth/register/` (see [docs/recipes.md](docs/recipes.md)); `createsuperuser` is only needed for `/admin/`. Existing users are given a personal organization and a default project by migration, and new organizations are created through the API.
 
-Compose publishes host ports **8000** (web), **5434** (PostgreSQL) and **6379** (Redis). If something already owns 6379 or 8000 locally, the stack will not start until you free the port or change the mapping.
+Compose publishes host ports **8000** (web), **5434** (PostgreSQL) and **6380** (Redis). If something already owns 6380 or 8000 locally, the stack will not start until you free the port or change the mapping.
 
 | Service | Port | Description |
 | --- | --- | --- |
 | `web` | 8000 | Django API server |
 | `db` | 5434 | PostgreSQL 15 |
-| `redis` | 6379 | Redis 7 |
+| `redis` | 6380 | Redis 7 |
 | `celery` | — | Async task worker |
 | `celery-beat` | — | Periodic task scheduler |
 
@@ -557,9 +560,9 @@ feature_flags/
 │   ├── environment/    Environment + EnvironmentFlag models, per-env state API
 │   ├── evaluation/     FlagEvaluationService, EvaluationLog, Celery task
 │   ├── flags/          FeatureFlag, Variation, FlagTarget, FlagPrerequisite, FlagVersion
-│   ├── organizations/  Organization, Membership, Project, AccessService (RBAC)
+│   ├── organizations/  Organization, Membership, Invitation, Project, AccessService (RBAC)
 │   ├── rules/          Rule model + targeting rule API
-│   ├── sdk/            SDK evaluate endpoint (X-SDK-Key auth)
+│   ├── sdk/            SDK endpoints: evaluate, bootstrap, config download, impressions (X-SDK-Key)
 │   ├── sdk_keys/       SDKKey model, KeyGenerator, management API
 │   ├── segments/       Segment, SegmentTarget, SegmentRule, SegmentEvaluator
 │   └── targeting/      Operator matching logic (RuleEvaluator)
@@ -610,13 +613,22 @@ A segment referencing another segment would need recursive membership resolution
 **Why SHA-256 for SDK key storage?**
 SDK keys are long-lived credentials, so storing raw values would turn any database breach into a full key compromise. Only the hash is persisted, and lookup is a single indexed query on the hash. The stored 16-char prefix lets a user identify a key without exposing the secret.
 
-**Why does bulk download return evaluated results rather than raw flag config?**
-Shipping the config would mean every SDK reimplements SHA-256 bucketing, rule
-precedence, segment membership, and prerequisite cycle detection — and any
-divergence between an SDK and the server is a flag serving the wrong value to
-real users. Evaluating server-side keeps one implementation of the engine. The
-cost is that an SDK cannot evaluate offline or re-evaluate a changed context
-without another call.
+**Why does client bootstrap return evaluated results, while server SDKs get the raw config?**
+The two kinds of SDK have opposite cost profiles. A client SDK serves one user per
+session, so `POST /sdk/flags/evaluate/` resolves every flag server-side for that one
+context: one round trip, and one implementation of the engine. A server-side SDK
+evaluates thousands of users per process inside its own request path, where a
+network hop per user context is the cost to remove. So `GET /sdk/flags/config/`
+gives server keys the raw ruleset, which the SDK downloads once, evaluates in-process,
+and refreshes when the config changes. It is server keys only, and a client key gets
+403, because the payload holds individual user keys and segment membership, and client
+keys ship to browsers ([PROJECT_GUIDE §5.8](PROJECT_GUIDE.md#58-sdk--apiv1sdk),
+[.claude/rules/sdk.md](.claude/rules/sdk.md)). The cost is that every server SDK reimplements
+the engine, and any divergence silently serves the wrong value. Conformance vectors,
+generated from the engine and checked in CI, are the mitigation
+([SDK_CONFIG_SPEC.md](SDK_CONFIG_SPEC.md)). See ADRs
+[0009](docs/adr/0009-bootstrap-returns-evaluated-results.md) and
+[0018](docs/adr/0018-server-sdks-download-the-ruleset.md).
 
 **Why soft-delete (archive) instead of hard-delete?**
 Hard-deleting a flag destroys its audit history, evaluation logs, and rule configuration. Archiving preserves all of it while removing the flag from evaluation and list responses.
@@ -624,8 +636,8 @@ Hard-deleting a flag destroys its audit history, evaluation logs, and rule confi
 **Why async evaluation logging?**
 Writing an `EvaluationLog` row synchronously puts a DB write in the hot path of every flag check. Celery decouples the two: the HTTP response returns immediately and the write happens in a worker with retries. The trade-off is that a failed write is invisible to the caller.
 
-**Why is the cache scoped to `(project_id, env_id, flag_key)`?**
-Scoping by environment means toggling a flag in staging does not evict production's cached copy, so staging activity cannot cause production cache misses.
+**Why is the cache scoped to `(project_id, env_id, generation, flag_key)`?**
+Scoping by environment means toggling a flag in staging does not evict production's cached copy, so staging activity cannot cause production cache misses. The generation lets one write invalidate a whole environment by advancing a counter, rather than finding and deleting every key ([ADR 0013](docs/adr/0013-invalidation-by-generation.md)).
 
 **Why is the cache invalidated on rule and segment changes too?**
 The cached payload embeds the flag's rules, targets, prerequisites, and the segments its rules reference, so any of those writes makes it stale. Segment edits fan out to every flag referencing that segment in a single bulk query.
