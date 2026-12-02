@@ -41,7 +41,9 @@ impression logged asynchronously and every config change tracked in an audit tra
    environments and SDK keys. Every write goes through a **Service class**.
 
 2. **The SDK** (an application in production, authenticated with an **`X-SDK-Key`**
-   header). It only ever does one thing: *evaluate* a flag for a user. This is the hot
+   header). It evaluates flags for a user; a server SDK may instead download the
+   ruleset (server keys only) and report impressions for flags it evaluated locally.
+   Evaluation is the hot
    path — cached, throttled, and logged asynchronously so the HTTP response never blocks
    on a DB write. The key **is** the principal; there is no user behind an SDK request.
 
@@ -131,7 +133,7 @@ declared status. Views need no `try/except`.
 | `targeting` | `RuleEvaluator` — operator-matching *logic* | No |
 | `environment` | `Environment` + `EnvironmentFlag`, per-env state API | Yes |
 | `sdk_keys` | `SDKKey` model, key generation/hashing, SDK auth class | Yes |
-| `sdk` | The SDK-facing endpoints: `POST /sdk/evaluate/` (one flag) and `POST /sdk/flags/evaluate/` (bulk download) | Yes |
+| `sdk` | The SDK-facing endpoints: `POST /sdk/evaluate/` (one flag), `POST /sdk/flags/evaluate/` (client bootstrap), `GET /sdk/flags/config/` (config download) and `POST /sdk/impressions/` | Yes |
 | `evaluation` | `FlagEvaluationService` (the algorithm), `EvaluationLog`, Celery task | Yes (read logs) |
 | `audit` | `AuditLog` model, `AuditService`, read-only audit API | Yes (read audit) |
 
@@ -468,7 +470,7 @@ evaluate.
 
 **Observability** — audit trail with before/after snapshots covering every mutating
 service (flags, variations, environments, segments, targets, prerequisites, rules, SDK
-keys, organizations, memberships, projects), with credential fields redacted from
+keys, organizations, memberships, invitations, projects), with credential fields redacted from
 snapshots; async evaluation logging via Celery with retry/back-off; read-only audit and
 eval-log APIs.
 
@@ -502,7 +504,7 @@ Docker Compose; Postman collection.
 - [x] Rule-level percentage rollout
 - [x] Prerequisite flags
 
-**Phase 3 — real-time SDK infra** — in progress
+**Phase 3 — real-time SDK infra** — ✅ complete less SSE
 
 - [x] SDK **client bootstrap** — `POST /sdk/flags/evaluate/` (one user context, every flag)
 - [x] SDK **config download** — `GET /sdk/flags/config/` (raw ruleset, server-side SDKs evaluate

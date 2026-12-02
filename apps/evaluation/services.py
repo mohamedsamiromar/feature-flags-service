@@ -494,7 +494,7 @@ class FlagEvaluationService:
         Must run after the write it announces has COMMITTED, and before
         `config_version` is bumped — a config poll that sees the new version
         must also see the new generation, or it rebuilds from stale entries.
-        `FlagService._invalidate_env_caches` is the one place that orders the
+        `FlagService._advance_and_bump` is the one place that orders the
         two; call that, not this.
         """
         key = cls._generation_key(project_id, env_id)

@@ -23,7 +23,8 @@ have opposite cost profiles.
 A server-side SDK calls `variation(flag, user)` inside *its own* application's
 request path. Putting a network hop there is the thing this endpoint removes: the
 SDK downloads once at process start, evaluates locally, and refreshes when the
-config changes (polling now, SSE in Phase 3 item 3).
+config changes. `If-None-Match` polling is the refresh path; SSE is deferred until
+the app runs under ASGI.
 
 **The risk this creates, stated plainly.** Local evaluation means every SDK
 reimplements bucketing, rule precedence, segment membership, and prerequisite
@@ -222,7 +223,7 @@ changed that affects what a flag serves", so this adds no new invalidation surfa
 An atomic `F()` update avoids the read-modify-write race that a Python-side
 increment would have under concurrent writes.
 
-This is what makes SSE (item 3) tractable: a stream event carries the new
+This is what makes SSE (deferred until the app runs under ASGI) tractable: a stream event carries the new
 `config_version`, and an SDK that sees a gap does a full re-fetch instead of
 trusting a delta it cannot verify.
 
