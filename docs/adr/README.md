@@ -17,13 +17,14 @@ a decision that changes gets a new record, and the old one is marked superseded.
 | [0010](0010-archive-instead-of-delete.md) | Archive instead of hard-delete | Accepted |
 | [0011](0011-async-evaluation-logging.md) | Evaluation logging is asynchronous | Accepted |
 | [0012](0012-cache-scoped-per-environment.md) | Flag cache scoped per environment | Accepted |
-| [0013](0013-invalidation-by-generation.md) | Invalidation advances a generation, then bumps `config_version` | Accepted |
+| [0013](0013-invalidation-by-generation.md) | Invalidation advances a generation, then bumps `config_version` | Superseded in part by 0020 |
 | [0014](0014-cache-embeds-targeting.md) | Cached payload embeds targeting; targeting writes invalidate | Accepted |
 | [0015](0015-variation-values-in-jsonfield.md) | Variation values in a JSONField | Accepted |
 | [0016](0016-boolean-flags-auto-wired.md) | Boolean flags auto-wired on creation | Accepted |
 | [0017](0017-three-layer-numeric-validation.md) | Numeric constraints validated at three layers | Accepted |
 | [0018](0018-server-sdks-download-the-ruleset.md) | Server SDKs download the ruleset, pinned by conformance vectors | Accepted |
 | [0019](0019-throttle-identity.md) | Throttle identity: trusted proxy hops, the SDK key as principal | Accepted |
+| [0020](0020-atomic-writes-and-deferred-invalidation.md) | Multi-step writes are atomic; invalidation is deferred to COMMIT | Accepted |
 
 Sources: the decision sections of the former `MEMORY.md`, README → Design decisions, and
 SDK_CONFIG_SPEC §1.

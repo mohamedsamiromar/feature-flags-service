@@ -134,14 +134,15 @@ class TestBootstrap:
         )["gated"]
 
     def test_turning_visibility_off_takes_effect_immediately(
-        self, auth_client, base, api_client, project, env, client_key
+        self, auth_client, base, api_client, project, env, client_key, django_capture_on_commit_callbacks
     ):
         _flag(project, env, "public-banner", visible=True)
         assert "public-banner" in _bootstrap(api_client, client_key)  # warms the cache
 
-        auth_client.patch(
-            f"{base}/public-banner/", {"client_side_available": False}, format="json"
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            auth_client.patch(
+                f"{base}/public-banner/", {"client_side_available": False}, format="json"
+            )
 
         assert "public-banner" not in _bootstrap(api_client, client_key)
 

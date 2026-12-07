@@ -30,8 +30,8 @@ the nearest existing example of the same shape.
      next unused code.
    - Audit: `AuditService.snapshot` first, then `log` (or `log_delete` for a delete), for
      successful mutations only.
-   - If what a flag serves changes, call `FlagService.invalidate_flag_caches` after the
-     write commits, never inside `atomic()`.
+   - If what a flag serves changes, call `FlagService.invalidate_flag_caches`. It defers
+     to COMMIT, so calling it inside `atomic()` is safe (ADR 0020).
 3. **Serializer.** Field shape only. No DB access and no cross-entity checks.
 4. **View.** Request/response only. For an `@action`, set `detail` and `methods`, plus
    `url_path` when the name differs. Splat `**serializer.validated_data` next to the

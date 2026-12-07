@@ -477,7 +477,7 @@ eval-log APIs.
 **Infra** — `/healthz` DB+Redis probe; env-var config; `CONN_MAX_AGE`; compound indexes;
 Docker Compose; Postman collection.
 
-**663 tests** covering all of the above.
+**674 tests** covering all of the above.
 
 ---
 

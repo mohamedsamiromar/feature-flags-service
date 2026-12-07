@@ -31,12 +31,13 @@ class TestArchiveFlag:
         assert log.old_value["is_archived"] is False
         assert log.new_value["is_archived"] is True
 
-    def test_invalidates_cache(self, flag, environment, user):
+    def test_invalidates_cache(self, flag, environment, user, django_capture_on_commit_callbacks):
         from conftest import EnvironmentFlagFactory
         EnvironmentFlagFactory(feature_flag=flag, environment=environment)
         from apps.evaluation.services import FlagEvaluationService
         before = FlagEvaluationService._current_generation(flag.project_id, environment.id)
-        service.archive_flag(flag.project.key, flag.key, user)
+        with django_capture_on_commit_callbacks(execute=True):
+            service.archive_flag(flag.project.key, flag.key, user)
         assert FlagEvaluationService._current_generation(
             flag.project_id, environment.id
         ) != before
@@ -66,13 +67,14 @@ class TestUnarchiveFlag:
         assert log.old_value["is_archived"] is True
         assert log.new_value["is_archived"] is False
 
-    def test_invalidates_cache(self, environment, user, project):
+    def test_invalidates_cache(self, environment, user, project, django_capture_on_commit_callbacks):
         from conftest import EnvironmentFlagFactory
         flag = FeatureFlagFactory(project=project, is_archived=True)
         EnvironmentFlagFactory(feature_flag=flag, environment=environment)
         from apps.evaluation.services import FlagEvaluationService
         before = FlagEvaluationService._current_generation(flag.project_id, environment.id)
-        service.unarchive_flag(project.key, flag.key, user)
+        with django_capture_on_commit_callbacks(execute=True):
+            service.unarchive_flag(project.key, flag.key, user)
         assert FlagEvaluationService._current_generation(
             flag.project_id, environment.id
         ) != before
