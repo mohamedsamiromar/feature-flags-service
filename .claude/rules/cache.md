@@ -9,7 +9,8 @@ paths:
 
 # Cache invalidation
 
-Why it works this way: [ADR 0013](../../docs/adr/0013-invalidation-by-generation.md).
+Why it works this way: [ADR 0013](../../docs/adr/0013-invalidation-by-generation.md) and,
+for when invalidation runs, [ADR 0020](../../docs/adr/0020-atomic-writes-and-deferred-invalidation.md).
 
 ## What to call
 
@@ -47,19 +48,43 @@ The ordering is the whole mechanism:
   generation. Bulk paths read it once, and prerequisite recursion receives it as
   `_generation`, so neither re-reads it per flag.
 - A writer advances it **after** its rows commit and **before** bumping `config_version`.
-- So **never invalidate inside `transaction.atomic()`**. Advancing before COMMIT lets a
-  reader cache the soon-to-be-replaced rows under the new generation.
-  `clear_foreign_variation_refs` collects what it touched and invalidates after its
-  transaction for this reason.
+  Advancing before COMMIT would let a reader cache the soon-to-be-replaced rows under the
+  new generation.
 
 A change to any flag invalidates every flag cached in that environment. That is deliberate:
 writes are rare next to reads, and per-environment generations are what make a segment
 fan-out cost one advance per environment.
 
+## Invalidation is deferred to COMMIT, so call it anywhere
+
+`FlagService._advance_and_bump` does not do the work when called. It adds the environments
+to a pending set on the DB connection and registers a flush with `transaction.on_commit`.
+The first flush after COMMIT advances and bumps the whole set; later ones find it empty.
+
+- **Call `invalidate_*` anywhere**, inside `transaction.atomic()` or not. Outside a
+  transaction the flush runs at once; inside, after the outermost COMMIT; on rollback,
+  never.
+- **Resolve env ids eagerly**, in the caller, inside the transaction. `delete_flag` must:
+  after the cascade, nothing says which environments held the flag.
+- **Never call `FlagEvaluationService.advance_generation` or
+  `EnvironmentQuery.bump_config_versions` directly.** That skips the deferral.
+- **Wrap every service method that writes more than one row in `transaction.atomic()`**,
+  so a failure partway leaves nothing behind and invalidates nothing. So far only
+  `create_flag`, `delete_flag` and `SDKKeyService.rotate` are wrapped; the rest follow in
+  the second #14 PR, so don't assume an unwrapped method is all-or-nothing.
+- **A new `on_commit` callback must survive being skipped.** If the flush raises (Redis
+  down), Django skips every later callback in that transaction. The flush stays
+  `robust=False`; design around it rather than changing that.
+- Tests under plain `django_db` never commit, so on-commit callbacks never run. Wrap the
+  write in `django_capture_on_commit_callbacks(execute=True)`.
+  `apps/sdk/tests/test_cache_coherence.py` is the exception: it uses `transaction=True`,
+  because it tests real commit ordering. Don't swap that for a capture block.
+
 ## The generation and `config_version` move together, in that order
 
-`FlagService._advance_and_bump` does both, and every invalidation path funnels through it,
-`EnvironmentFlagService` included.
+`FlagService._flush_pending_invalidations` does both, in that order, and every invalidation
+path funnels into it through `_advance_and_bump`, `EnvironmentFlagService` included.
+`test_a_poll_inside_the_flush_cannot_pin_stale_config` fails if the order is swapped.
 
 - **Never advance without bumping.** The version is the ETag for `GET /sdk/flags/config/`.
   An SDK polling a version that never moves while the server serves something new is worse

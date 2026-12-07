@@ -142,47 +142,53 @@ class TestSegmentEditsInvalidateFlagCaches:
     """A segment edit changes what referencing flags serve. Their cached config
     must be evicted, or the change waits out the full TTL."""
 
-    def test_adding_a_member_takes_effect_immediately(self, user, project, targeted_flag):
+    def test_adding_a_member_takes_effect_immediately(self, user, project, targeted_flag, django_capture_on_commit_callbacks):
         flag, environment, segment, *_ = targeted_flag
         # Prime the cache with the pre-change answer.
         assert _evaluate(flag, environment, "alice") is False
-        _service.set_target(
-            project_key=project.key, key=segment.key, user=user,
-            user_key="alice", excluded=False,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.set_target(
+                project_key=project.key, key=segment.key, user=user,
+                user_key="alice", excluded=False,
+            )
         assert _evaluate(flag, environment, "alice") is True
 
-    def test_removing_a_member_takes_effect_immediately(self, user, project, targeted_flag):
+    def test_removing_a_member_takes_effect_immediately(self, user, project, targeted_flag, django_capture_on_commit_callbacks):
         flag, environment, segment, *_ = targeted_flag
-        _service.set_target(
-            project_key=project.key, key=segment.key, user=user,
-            user_key="alice", excluded=False,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.set_target(
+                project_key=project.key, key=segment.key, user=user,
+                user_key="alice", excluded=False,
+            )
         assert _evaluate(flag, environment, "alice") is True
-        _service.remove_target(
-            project_key=project.key, key=segment.key, user=user, user_key="alice"
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.remove_target(
+                project_key=project.key, key=segment.key, user=user, user_key="alice"
+            )
         assert _evaluate(flag, environment, "alice") is False
 
-    def test_adding_a_segment_rule_takes_effect_immediately(self, user, project, targeted_flag):
+    def test_adding_a_segment_rule_takes_effect_immediately(self, user, project, targeted_flag, django_capture_on_commit_callbacks):
         flag, environment, segment, *_ = targeted_flag
         assert _evaluate(flag, environment, "bob", plan="pro") is False
-        _service.create_rule(
-            project_key=project.key, key=segment.key, user=user,
-            attribute="plan", operator=Operator.EQUALS, value="pro",
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.create_rule(
+                project_key=project.key, key=segment.key, user=user,
+                attribute="plan", operator=Operator.EQUALS, value="pro",
+            )
         assert _evaluate(flag, environment, "bob", plan="pro") is True
 
-    def test_deleting_a_segment_rule_takes_effect_immediately(self, user, project, targeted_flag):
+    def test_deleting_a_segment_rule_takes_effect_immediately(self, user, project, targeted_flag, django_capture_on_commit_callbacks):
         flag, environment, segment, *_ = targeted_flag
-        rule = _service.create_rule(
-            project_key=project.key, key=segment.key, user=user,
-            attribute="plan", operator=Operator.EQUALS, value="pro",
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            rule = _service.create_rule(
+                project_key=project.key, key=segment.key, user=user,
+                attribute="plan", operator=Operator.EQUALS, value="pro",
+            )
         assert _evaluate(flag, environment, "bob", plan="pro") is True
-        _service.delete_rule(
-            project_key=project.key, key=segment.key, user=user, rule_id=rule.id
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.delete_rule(
+                project_key=project.key, key=segment.key, user=user, rule_id=rule.id
+            )
         assert _evaluate(flag, environment, "bob", plan="pro") is False
 
 

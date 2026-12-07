@@ -301,7 +301,7 @@ class TestBulkAgreesWithSingleEvaluate:
                 f"bulk and single disagree on {key!r} for {user_id!r}/{plan!r}"
             )
 
-    def test_prerequisite_gate_is_enforced_in_bulk(self, api_client, rich_environment):
+    def test_prerequisite_gate_is_enforced_in_bulk(self, api_client, rich_environment, django_capture_on_commit_callbacks):
         """`gated` follows `gate`, resolved through the preloaded map rather
         than a fresh lookup — turning the gate off must switch it off too."""
         built, sdk_key = rich_environment
@@ -313,7 +313,8 @@ class TestBulkAgreesWithSingleEvaluate:
         env_flag.save(update_fields=["is_enabled"])
         from apps.flags.services import FlagService
 
-        FlagService.invalidate_flag_caches(gate_flag)
+        with django_capture_on_commit_callbacks(execute=True):
+            FlagService.invalidate_flag_caches(gate_flag)
 
         flags = _bulk(api_client, sdk_key, user_id="bob").json()["flags"]
         assert flags["gate"]["result"] is False

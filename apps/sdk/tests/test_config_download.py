@@ -320,62 +320,66 @@ class TestConfigVersion:
         assert response.data["flags"]
 
     def test_toggling_a_flag_moves_the_version(
-        self, api_client, sdk_key, environment, configured_env, auth_client, project
+        self, api_client, sdk_key, environment, configured_env, auth_client, project, django_capture_on_commit_callbacks
     ):
         """A poller must be told that the kill switch flipped."""
         before = _get(api_client, sdk_key).data["config_version"]
 
-        auth_client.post(
-            f"/api/v1/projects/{project.key}/flags/dark-mode/toggle/",
-            {"environment": environment.name},
-            format="json",
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            auth_client.post(
+                f"/api/v1/projects/{project.key}/flags/dark-mode/toggle/",
+                {"environment": environment.name},
+                format="json",
+            )
 
         after = _get(api_client, sdk_key)
         assert after.data["config_version"] > before
         assert after.status_code == status.HTTP_200_OK
 
     def test_a_rule_change_moves_the_version(
-        self, api_client, sdk_key, configured_env, auth_client
+        self, api_client, sdk_key, configured_env, auth_client, django_capture_on_commit_callbacks
     ):
         """Rules live outside the flag service but change what is served."""
         before = _get(api_client, sdk_key).data["config_version"]
         rule = configured_env["flag"].rules.first()
 
-        auth_client.patch(
-            f"/api/v1/rules/{rule.id}/", {"value": "US"}, format="json"
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            auth_client.patch(
+                f"/api/v1/rules/{rule.id}/", {"value": "US"}, format="json"
+            )
 
         after = _get(api_client, sdk_key)
         assert after.data["config_version"] > before
         assert after.data["flags"]["dark-mode"]["rules"][0]["value"] == "US"
 
     def test_a_segment_edit_moves_the_version(
-        self, api_client, sdk_key, project, configured_env, auth_client
+        self, api_client, sdk_key, project, configured_env, auth_client, django_capture_on_commit_callbacks
     ):
         """Segment edits fan out to every flag referencing them."""
         before = _get(api_client, sdk_key).data["config_version"]
 
-        auth_client.put(
-            f"/api/v1/projects/{project.key}/segments/beta/targets/",
-            {"user_key": "erin", "excluded": False},
-            format="json",
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            auth_client.put(
+                f"/api/v1/projects/{project.key}/segments/beta/targets/",
+                {"user_key": "erin", "excluded": False},
+                format="json",
+            )
 
         after = _get(api_client, sdk_key)
         assert after.data["config_version"] > before
         assert "erin" in after.data["segments"]["beta"]["included"]
 
     def test_stale_etag_after_a_change_returns_the_new_config(
-        self, api_client, sdk_key, environment, configured_env, auth_client, project
+        self, api_client, sdk_key, environment, configured_env, auth_client, project, django_capture_on_commit_callbacks
     ):
         """The whole point: an SDK holding an old version gets the new body."""
         first = _get(api_client, sdk_key)
-        auth_client.post(
-            f"/api/v1/projects/{project.key}/flags/dark-mode/toggle/",
-            {"environment": environment.name},
-            format="json",
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            auth_client.post(
+                f"/api/v1/projects/{project.key}/flags/dark-mode/toggle/",
+                {"environment": environment.name},
+                format="json",
+            )
 
         second = _get(api_client, sdk_key, HTTP_IF_NONE_MATCH=first["ETag"])
 

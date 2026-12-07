@@ -46,26 +46,27 @@ class FlagService:
         return self._flag(project_key, user, key)
 
     def create_flag(self, project_key: str, user, **kwargs) -> FeatureFlag:
-        project = self._project(project_key, user, write=True)
-        # A flag that does not exist yet owns no variations, so any variation
-        # named here belongs to some other flag — possibly another tenant's,
-        # whose value the SDK would then serve to whoever created this one.
-        self._assert_variations_belong(None, kwargs)
-        flag_type = kwargs.get("flag_type", FeatureFlag.FlagType.BOOLEAN)
-        flag = FlagQuery.create(project=project, **kwargs)
+        with transaction.atomic():
+            project = self._project(project_key, user, write=True)
+            # A flag that does not exist yet owns no variations, so any variation
+            # named here belongs to some other flag — possibly another tenant's,
+            # whose value the SDK would then serve to whoever created this one.
+            self._assert_variations_belong(None, kwargs)
+            flag_type = kwargs.get("flag_type", FeatureFlag.FlagType.BOOLEAN)
+            flag = FlagQuery.create(project=project, **kwargs)
 
-        if flag_type == FeatureFlag.FlagType.BOOLEAN:
-            self._create_boolean_variations(flag)
+            if flag_type == FeatureFlag.FlagType.BOOLEAN:
+                self._create_boolean_variations(flag)
 
-        self._record_version(flag, user, FlagVersion.ChangeAction.CREATE)
-        AuditService.log(
-            user=user,
-            action=AuditService.CREATE,
-            entity=flag,
-            old_value=None,
-            new_value=AuditService.snapshot(flag),
-        )
-        return flag
+            self._record_version(flag, user, FlagVersion.ChangeAction.CREATE)
+            AuditService.log(
+                user=user,
+                action=AuditService.CREATE,
+                entity=flag,
+                old_value=None,
+                new_value=AuditService.snapshot(flag),
+            )
+            return flag
 
     # The lookup arg is `flag_key`, not `key`: the view splats serializer data
     # that contains a writable "key" field, and a collision there is a
@@ -98,20 +99,21 @@ class FlagService:
         return flag
 
     def delete_flag(self, project_key: str, key: str, user) -> None:
-        flag = self._flag(project_key, user, key, write=True)
-        self._assert_not_a_prerequisite(flag)
-        old_snapshot = AuditService.snapshot(flag)
-        # Capture the cache coordinates before the delete cascades the
-        # EnvironmentFlag rows away — afterwards there is no way to learn which
-        # environments held a cached copy.
-        project_id = flag.project_id
-        env_ids = FlagQuery.env_ids_for(flag)
-        FlagQuery.delete(flag)
-        self._invalidate_env_caches(project_id, env_ids)
+        with transaction.atomic():
+            flag = self._flag(project_key, user, key, write=True)
+            self._assert_not_a_prerequisite(flag)
+            old_snapshot = AuditService.snapshot(flag)
+            # Capture the cache coordinates before the delete cascades the
+            # EnvironmentFlag rows away — afterwards there is no way to learn which
+            # environments held a cached copy.
+            project_id = flag.project_id
+            env_ids = FlagQuery.env_ids_for(flag)
+            FlagQuery.delete(flag)
+            self._invalidate_env_caches(project_id, env_ids)
 
-        AuditService.log_delete(
-            user=user, entity=flag, old_value=old_snapshot
-        )
+            AuditService.log_delete(
+                user=user, entity=flag, old_value=old_snapshot
+            )
 
     def archive_flag(self, project_key: str, key: str, user) -> FeatureFlag:
         flag = self._flag(project_key, user, key, write=True)
@@ -399,9 +401,8 @@ class FlagService:
         from apps.rules.queries import RuleQuery
 
         findings = []
-        # Invalidated after the transaction, not inside it: a generation
-        # advanced before COMMIT lets a reader cache the pre-commit rows under
-        # the new generation — the exact race the generation exists to close.
+        # Collect what was touched and invalidate once, after the block. The
+        # chokepoint defers to COMMIT either way (ADR 0020).
         touched = {}
         with transaction.atomic():
             for flag in FlagQuery.with_foreign_variations():
@@ -585,15 +586,50 @@ class FlagService:
         """Invalidate these environments' cached payloads and advance their versions."""
         cls._advance_and_bump({(project_id, env_id) for env_id in env_ids})
 
-    @staticmethod
-    def _advance_and_bump(envs) -> None:
+    _PENDING_ATTR = "_ff_pending_invalidations"
+
+    @classmethod
+    def _advance_and_bump(cls, envs) -> None:
         """THE invalidation chokepoint: `{(project_id, env_id), ...}`.
 
-        Order matters, and every invalidation path funnels through here so it
-        is decided once:
+        Safe to call anywhere, inside `transaction.atomic()` or not: it defers
+        the work to COMMIT (ADR 0020). Callers resolve env ids eagerly, inside
+        their transaction — `delete_flag` must, because the cascade removes
+        the rows that say which environments held the flag.
 
-        1. Callers have already saved — the write is committed before this
-           runs. (Never call it inside `transaction.atomic()`.)
+        The envs join a pending set on the DB connection, and a flush is
+        registered with `on_commit` on every call. Each flush drains the
+        whole set, so the first one after a COMMIT does all the work and the
+        rest are no-ops: one advance and one bump per environment per
+        transaction. Registering every time, rather than once behind a flag,
+        is what survives a savepoint rollback — that discards only the
+        savepoint's own callbacks, and any registered outside it still runs.
+
+        Outside a transaction `on_commit` runs the flush at once. On rollback
+        it never runs; the envs stay pending and the next flush on this
+        connection advances them too (a spare cache miss, never a stale serve).
+
+        Assumes the default database alias: the pending set and `on_commit`
+        both use the default connection.
+        """
+        envs = set(envs)
+        if not envs:
+            return
+        connection = transaction.get_connection()
+        pending = getattr(connection, cls._PENDING_ATTR, None)
+        if pending is None:
+            pending = set()
+            setattr(connection, cls._PENDING_ATTR, pending)
+        pending |= envs
+        transaction.on_commit(cls._flush_pending_invalidations)
+
+    @classmethod
+    def _flush_pending_invalidations(cls) -> None:
+        """Advance, then bump, every pending environment. Runs after COMMIT.
+
+        Order matters, and it is decided only here:
+
+        1. The writes are committed (`on_commit` guarantees it).
         2. Advance each environment's cache generation. Readers from here on
            miss and load the committed rows.
         3. Bump `config_version`. A config poll that sees the new version is
@@ -602,13 +638,19 @@ class FlagService:
 
         Swap 2 and 3 and a poll between them caches pre-write content under
         the post-write version, which the SDK's ETag then pins.
+
+        The set is cleared only after both steps succeed: if Redis or the bump
+        fails, the envs stay pending and the next invalidating commit on this
+        connection retries them.
         """
         from apps.environment.queries import EnvironmentQuery
         from apps.evaluation.services import FlagEvaluationService
 
-        envs = set(envs)
-        if not envs:
+        pending = getattr(transaction.get_connection(), cls._PENDING_ATTR, None)
+        if not pending:
             return
+        envs = set(pending)
         for project_id, env_id in envs:
             FlagEvaluationService.advance_generation(project_id, env_id)
         EnvironmentQuery.bump_config_versions({env_id for _, env_id in envs})
+        pending.difference_update(envs)
