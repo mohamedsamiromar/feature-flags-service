@@ -103,12 +103,13 @@ class TestApply:
         assert bad_rule.serve_variation_id is None
         assert good_rule.serve_variation_id == own.id
 
-    def test_bumps_the_environment_version(self, tainted):
+    def test_bumps_the_environment_version(self, tainted, django_capture_on_commit_callbacks):
         """So polling SDKs re-download, and cached payloads are evicted."""
         _, environment, _, _, _ = tainted
         version = environment.config_version
 
-        _run("--apply")
+        with django_capture_on_commit_callbacks(execute=True):
+            _run("--apply")
 
         environment.refresh_from_db()
         assert environment.config_version > version

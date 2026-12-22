@@ -134,3 +134,31 @@ class TestRotateKey:
     def test_rotate_raises_not_found_for_non_owner(self, user, sdk_key):
         with pytest.raises(APIError):
             service.rotate(pk=sdk_key.pk, user=UserFactory())
+
+
+@pytest.mark.django_db
+class TestRotateIsAtomic:
+    def test_failed_replacement_leaves_the_old_key_active(self):
+        """Without a transaction a failure after the deactivation leaves the
+        environment with a revoked key and no replacement."""
+        from unittest.mock import patch
+
+        from apps.audit.services import AuditService
+
+        user = UserFactory()
+        environment = EnvironmentFactory(owner=user)
+        old = SDKKeyFactory(environment=environment)
+        original_log = AuditService.log
+
+        def fail_on_create(*args, **kwargs):
+            if kwargs.get("action") == AuditService.CREATE:
+                raise RuntimeError("audit down")
+            return original_log(*args, **kwargs)
+
+        with patch.object(AuditService, "log", side_effect=fail_on_create):
+            with pytest.raises(RuntimeError):
+                SDKKeyService().rotate(old.pk, user)
+
+        old.refresh_from_db()
+        assert old.is_active is True
+        assert SDKKey.objects.filter(environment=environment).count() == 1

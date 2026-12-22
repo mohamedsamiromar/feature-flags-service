@@ -1,3 +1,5 @@
+from django.db import transaction
+
 from apps.audit.services import AuditService
 from apps.core.errors import APIError, Error
 from apps.environment.queries import EnvironmentQuery
@@ -64,28 +66,29 @@ class SDKKeyService:
     def rotate(self, pk, user):
         """Deactivate the old key and issue a replacement with the same metadata.
         Returns (new_sdk_key, new_full_key)."""
-        old = SDKKeyQuery.get_for_member(pk, user)
-        AccessService.assert_can_write(user, old.environment.project)
+        with transaction.atomic():
+            old = SDKKeyQuery.get_for_member(pk, user)
+            AccessService.assert_can_write(user, old.environment.project)
 
-        old_snapshot = AuditService.snapshot(old)
-        self._deactivate(old)
-        # Logged as ROTATE, not REVOKE: the two are different events to whoever
-        # reads this trail later. A revoked key was taken out of service; a
-        # rotated one was replaced, and `create_key` writes the CREATE entry for
-        # its replacement immediately after.
-        AuditService.log(
-            user=user,
-            action=AuditService.ROTATE,
-            entity=old,
-            old_value=old_snapshot,
-            new_value=AuditService.snapshot(old),
-        )
-        return self.create_key(
-            user=user,
-            environment_id=old.environment_id,
-            name=old.name,
-            key_type=old.key_type,
-        )
+            old_snapshot = AuditService.snapshot(old)
+            self._deactivate(old)
+            # Logged as ROTATE, not REVOKE: the two are different events to whoever
+            # reads this trail later. A revoked key was taken out of service; a
+            # rotated one was replaced, and `create_key` writes the CREATE entry for
+            # its replacement immediately after.
+            AuditService.log(
+                user=user,
+                action=AuditService.ROTATE,
+                entity=old,
+                old_value=old_snapshot,
+                new_value=AuditService.snapshot(old),
+            )
+            return self.create_key(
+                user=user,
+                environment_id=old.environment_id,
+                name=old.name,
+                key_type=old.key_type,
+            )
 
     @staticmethod
     def _deactivate(sdk_key: SDKKey) -> SDKKey:

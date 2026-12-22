@@ -105,7 +105,7 @@ class TestPrerequisiteGate:
         _wire(flag, environment)
         assert _evaluate(flag, environment) is True
 
-    def test_chain_of_three_requires_the_whole_chain(self, user, project, environment):
+    def test_chain_of_three_requires_the_whole_chain(self, user, project, environment, django_capture_on_commit_callbacks):
         a = FeatureFlagFactory(project=project, key="chain-a")
         b = FeatureFlagFactory(project=project, key="chain-b")
         c = FeatureFlagFactory(project=project, key="chain-c")
@@ -113,20 +113,22 @@ class TestPrerequisiteGate:
         b_on, _ = _wire(b, environment)
         _wire(c, environment)
         # c requires b, b requires a
-        _service.add_prerequisite(
-            project_key=project.key, key=b.key, user=user,
-            prerequisite_key=a.key, variation_id=a_on.id,
-        )
-        _service.add_prerequisite(
-            project_key=project.key, key=c.key, user=user,
-            prerequisite_key=b.key, variation_id=b_on.id,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.add_prerequisite(
+                project_key=project.key, key=b.key, user=user,
+                prerequisite_key=a.key, variation_id=a_on.id,
+            )
+            _service.add_prerequisite(
+                project_key=project.key, key=c.key, user=user,
+                prerequisite_key=b.key, variation_id=b_on.id,
+            )
         assert _evaluate(c, environment) is True
 
         # Break the root of the chain; the far end must close.
-        _service.toggle_environment(
-            project_key=project.key, key=a.key, user=user, env_name=environment.name
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.toggle_environment(
+                project_key=project.key, key=a.key, user=user, env_name=environment.name
+            )
         assert _evaluate(c, environment) is False
 
 
@@ -239,7 +241,7 @@ class TestFailsClosed:
         assert _evaluate(flag, environment) is False
 
     def test_gate_closes_when_the_prerequisite_is_archived(
-        self, user, project, gated, environment
+        self, user, project, gated, environment, django_capture_on_commit_callbacks
     ):
         """Archiving a gating flag is refused by the service, so this state can
         only arise from a direct DB write. The dependent must still fail closed
@@ -249,8 +251,9 @@ class TestFailsClosed:
 
         parent.is_archived = True
         parent.save(update_fields=["is_archived"])
-        _service.invalidate_flag_caches(flag)
-        _service.invalidate_flag_caches(parent)
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.invalidate_flag_caches(flag)
+            _service.invalidate_flag_caches(parent)
 
         assert _evaluate(flag, environment) is False
 
@@ -317,28 +320,31 @@ class TestPrerequisiteWriteGuards:
 
 @pytest.mark.django_db
 class TestPrerequisiteCacheInvalidation:
-    def test_adding_a_gate_takes_effect_immediately(self, user, project, environment, flag):
+    def test_adding_a_gate_takes_effect_immediately(self, user, project, environment, flag, django_capture_on_commit_callbacks):
         parent = FeatureFlagFactory(project=project, key="parent-flag")
         parent_on, parent_off = _wire(parent, environment)
         _wire(flag, environment)
         assert _evaluate(flag, environment) is True  # prime the cache
 
-        _service.add_prerequisite(
-            project_key=project.key, key=flag.key, user=user,
-            prerequisite_key=parent.key, variation_id=parent_off.id,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.add_prerequisite(
+                project_key=project.key, key=flag.key, user=user,
+                prerequisite_key=parent.key, variation_id=parent_off.id,
+            )
         assert _evaluate(flag, environment) is False
 
-    def test_removing_a_gate_takes_effect_immediately(self, user, project, gated, environment):
+    def test_removing_a_gate_takes_effect_immediately(self, user, project, gated, environment, django_capture_on_commit_callbacks):
         flag, parent, *_ = gated
-        _service.toggle_environment(
-            project_key=project.key, key=parent.key, user=user, env_name=environment.name
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.toggle_environment(
+                project_key=project.key, key=parent.key, user=user, env_name=environment.name
+            )
         assert _evaluate(flag, environment) is False
 
-        _service.remove_prerequisite(
-            project_key=project.key, key=flag.key, user=user, prerequisite_key=parent.key
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.remove_prerequisite(
+                project_key=project.key, key=flag.key, user=user, prerequisite_key=parent.key
+            )
         assert _evaluate(flag, environment) is True
 
 

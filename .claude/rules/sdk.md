@@ -14,7 +14,8 @@ there is no user behind an SDK request.
 
 - Server keys (`sdk_srv_`) and client keys (`sdk_cli_`) are each scoped to one environment.
 - Only the SHA-256 hash is stored. A 16-char prefix is kept for display, and the full key
-  is returned exactly once. Rotation is atomic.
+  is returned exactly once. Rotation is atomic: deactivating the old key and creating the
+  new one share a transaction (`TestRotateIsAtomic`).
 - Rotate and revoke are audited as `rotate` and `revoke`, because they are different events
   to whoever reads the trail after an incident.
 

@@ -24,8 +24,21 @@ These failed before the fix (the per-environment cache generation, see
 engine as it was, to confirm the race was real. Every one has a control twin
 that runs the same flow without the injected write, so the harness itself is
 not what decides the outcome.
+
+Why `transaction=True`, and why a capture block would be wrong here
+(issue #14, ADR 0020): invalidation runs in an `on_commit` flush. The race
+these tests force is between the writer's real COMMIT, which fires that
+flush, and the reader's `cache.set`. Under plain `django_db` every test is
+one uncommitted transaction, so the flush never fires and the tests fail as
+if the race were back. Wrapping the writer in
+`django_capture_on_commit_callbacks` would make them pass, but then the test
+chooses when the flush runs, and that ordering is exactly what this module
+exists to check. Keep the marker; do not swap it for a capture block. It
+also relies on `ATOMIC_REQUESTS` being off, so the reader's request is not
+one long transaction either.
 """
 
+from contextlib import ExitStack
 from unittest.mock import patch
 
 import pytest
@@ -76,6 +89,42 @@ def _write_during_first_cache_fill(writer):
     )
 
 
+def _poll_between_flush_steps(poller):
+    """Run `poller` once, between the two steps of the invalidation flush.
+
+    The flush advances the generation, then bumps `config_version`. Whichever
+    of the two runs first, `poller` runs right after it, so the test does not
+    assume the order it is checking.
+    """
+    from apps.environment.queries import EnvironmentQuery
+
+    advance = FlagEvaluationService.advance_generation
+    bump = EnvironmentQuery.bump_config_versions
+    fired = []
+
+    def once():
+        if not fired:
+            fired.append(True)
+            poller()
+
+    def advance_then_poll(project_id, env_id):
+        advance(project_id, env_id)
+        once()
+
+    def bump_then_poll(env_ids):
+        bump(env_ids)
+        once()
+
+    stack = ExitStack()
+    stack.enter_context(
+        patch.object(FlagEvaluationService, "advance_generation", new=advance_then_poll)
+    )
+    stack.enter_context(
+        patch.object(EnvironmentQuery, "bump_config_versions", new=bump_then_poll)
+    )
+    return stack
+
+
 def _evaluate(api_client, sdk_key, flag_key):
     with patch("apps.sdk.views.log_evaluation.delay"):
         response = api_client.post(
@@ -103,7 +152,7 @@ def _expire_everything():
 # Per-flag evaluation: POST /sdk/evaluate/
 # ---------------------------------------------------------------------------
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 class TestEvaluateAfterConcurrentKillSwitch:
     def test_control_kill_switch_without_a_racing_reader(
         self, api_client, sdk_key, live_flag, kill_switch
@@ -127,7 +176,7 @@ class TestEvaluateAfterConcurrentKillSwitch:
 # Config download: GET /sdk/flags/config/
 # ---------------------------------------------------------------------------
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 class TestConfigDownloadAfterConcurrentKillSwitch:
     def test_control_new_version_carries_the_kill_switch(
         self, api_client, sdk_key, environment, live_flag, kill_switch
@@ -154,6 +203,26 @@ class TestConfigDownloadAfterConcurrentKillSwitch:
         # payload below claims to describe the post-write state.
         environment.refresh_from_db()
         assert after["ETag"] == f'"{environment.config_version}"' != before["ETag"]
+        assert after.data["flags"][live_flag.key]["is_enabled"] is False
+
+    def test_a_poll_inside_the_flush_cannot_pin_stale_config(
+        self, api_client, sdk_key, live_flag, kill_switch
+    ):
+        """Advance before bump. A poll that lands between the two steps must
+        not cache the old content under the new version.
+
+        Bump first, and that poll sees the new version while the old
+        generation's per-flag entries are still live. It builds the new
+        version's payload from them and caches it, and the ETag then pins it.
+        Advance first, and the poll sees the old version, which is still
+        honestly the old content. The control is
+        `test_control_new_version_carries_the_kill_switch`.
+        """
+        _poll(api_client, sdk_key)  # warm the per-flag entries and the config
+        with _poll_between_flush_steps(lambda: _poll(api_client, sdk_key)):
+            kill_switch()
+
+        after = _poll(api_client, sdk_key)
         assert after.data["flags"][live_flag.key]["is_enabled"] is False
 
     def test_control_sdk_holding_the_current_version_is_current(

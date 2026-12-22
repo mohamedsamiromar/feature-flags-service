@@ -267,6 +267,30 @@ def _clear_flag_cache():
     _try_clear(cache)
 
 
+@pytest.fixture(autouse=True)
+def _clear_pending_invalidations():
+    """Drop invalidations left pending by a rolled-back transaction.
+
+    A rollback discards the on-commit flush but leaves its envs in the pending
+    set on the connection (ADR 0020). In production the next flush advances
+    them, harmlessly. Between tests that would be one test's envs flushed by
+    the next, which shifts an exact generation or config_version assertion.
+    """
+    from django.db import connections
+
+    from apps.flags.services import FlagService
+
+    def clear():
+        for connection in connections.all(initialized_only=True):
+            pending = getattr(connection, FlagService._PENDING_ATTR, None)
+            if pending:
+                pending.clear()
+
+    clear()
+    yield
+    clear()
+
+
 def _try_clear(cache) -> None:
     """Clear the cache, tolerating an unreachable Redis.
 

@@ -262,26 +262,29 @@ class TestTargetedEvaluation:
         # Rule says on, target says off — individual targeting wins.
         assert _evaluate(flag, environment, "alice").result is False
 
-    def test_setting_a_target_invalidates_the_cache(self, user, eval_setup):
+    def test_setting_a_target_invalidates_the_cache(self, user, eval_setup, django_capture_on_commit_callbacks):
         flag, environment, on, _off = eval_setup
         # Prime the cache with the pre-target answer.
         assert _evaluate(flag, environment, "alice").result is False
-        _service.set_target(
-            project_key=flag.project.key, key=flag.key, user=user,
-            user_key="alice", variation_id=on.id,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.set_target(
+                project_key=flag.project.key, key=flag.key, user=user,
+                user_key="alice", variation_id=on.id,
+            )
         assert _evaluate(flag, environment, "alice").result is True
 
-    def test_removing_a_target_invalidates_the_cache(self, user, eval_setup):
+    def test_removing_a_target_invalidates_the_cache(self, user, eval_setup, django_capture_on_commit_callbacks):
         flag, environment, on, _off = eval_setup
-        _service.set_target(
-            project_key=flag.project.key, key=flag.key, user=user,
-            user_key="alice", variation_id=on.id,
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.set_target(
+                project_key=flag.project.key, key=flag.key, user=user,
+                user_key="alice", variation_id=on.id,
+            )
         assert _evaluate(flag, environment, "alice").result is True
-        _service.remove_target(
-            project_key=flag.project.key, key=flag.key, user=user, user_key="alice"
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.remove_target(
+                project_key=flag.project.key, key=flag.key, user=user, user_key="alice"
+            )
         assert _evaluate(flag, environment, "alice").result is False
 
 

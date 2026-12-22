@@ -26,8 +26,10 @@ Check, in this order:
    No business logic in views or serializers. Cross-entity checks belong in the service.
    An `update_*` service method takes `<entity>_key`, never `key`.
 3. **Cache and generations** (`cache.md`). Does every mutation that changes what a flag
-   serves call `FlagService.invalidate_flag_caches` or `invalidate_many_flag_caches`? Is
-   it called after commit, never inside `transaction.atomic()`? Is any cache key built
+   serves call `FlagService.invalidate_flag_caches` or `invalidate_many_flag_caches`? It
+   defers to COMMIT, so calling it inside `transaction.atomic()` is correct; are env ids
+   resolved eagerly, before any cascade? Is `advance_generation` or
+   `bump_config_versions` ever called directly, bypassing the deferral? Is any cache key built
    by hand?
 4. **Audit** (`audit.md`). Every successful mutation is logged, deletes use `log_delete`,
    rejected writes are not logged, and any new credential-shaped field is in

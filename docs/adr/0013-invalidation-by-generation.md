@@ -1,6 +1,8 @@
 # 0013 — Invalidation advances a per-environment generation, then bumps `config_version`
 
 **Status:** Accepted. It replaces "evict the keys and bump `config_version` together".
+Superseded in part by [0020](0020-atomic-writes-and-deferred-invalidation.md): the
+consequence "Never invalidate inside `transaction.atomic()`" no longer applies.
 
 ## Context
 

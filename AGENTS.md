@@ -111,7 +111,7 @@ status, so views need no `try/except`.
 2. Archiving a flag invalidates its cache entries in all environments.
 3. Rule, target, prerequisite and segment mutations invalidate the affected flags' caches.
 4. Evaluation logging is always async (Celery). No HTTP response waits on that DB write.
-5. Cache keys are scoped to `(project_id, env_id, generation, flag_key)`. Readers take the generation before touching Postgres; writers advance it after commit and before the `config_version` bump.
+5. Cache keys are scoped to `(project_id, env_id, generation, flag_key)`. Readers take the generation before touching Postgres; writers advance it after commit (`_advance_and_bump` defers to `on_commit`, so it is safe inside `atomic()`) and before the `config_version` bump.
 6. `rollout_percentage` is validated at the serializer, the model validator and a PostgreSQL `CheckConstraint`. New numeric constraints follow the same three-layer pattern.
 7. Nothing overrides the kill switch. Prerequisites sit above individual targeting.
 8. Uncertainty fails closed. Never invert an unresolvable reference: an unknown segment, a missing prerequisite, or a `gt`/`lt` operand that won't coerce.
@@ -139,7 +139,7 @@ secrets. Key variables: `SECRET_KEY`, `DB_*`, `REDIS_PASSWORD`, `REDIS_URL`,
 | --- | --- |
 | [evaluation.md](.claude/rules/evaluation.md) | the engine: algorithm order, bucketing salts, fail closed, bulk/preload, conformance vectors, `client_side_only` |
 | [operators.md](.claude/rules/operators.md) | targeting operators, numeric coercion, write-time `NON_NUMERIC_COMPARISON` |
-| [cache.md](.claude/rules/cache.md) | invalidation: generations, `_advance_and_bump`, never inside `atomic()` |
+| [cache.md](.claude/rules/cache.md) | invalidation: generations, `_advance_and_bump`, deferred to COMMIT so safe inside `atomic()` |
 | [sdk.md](.claude/rules/sdk.md) | key types, secure mode, impressions vs bootstrap logging |
 | [tenancy.md](.claude/rules/tenancy.md) | membership scoping, 404 vs 403, FK ownership, owner rank, invitations, signup |
 | [audit.md](.claude/rules/audit.md) | `log` vs `log_delete`, `REDACTED_FIELDS` |

@@ -545,7 +545,7 @@ Compose publishes host ports **8000** (web), **5434** (PostgreSQL) and **6380** 
 docker compose run --rm web pytest
 ```
 
-663 tests.
+674 tests.
 
 ---
 

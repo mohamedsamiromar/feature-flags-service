@@ -93,14 +93,15 @@ class TestRollbackService:
         with pytest.raises(APIError):
             service.rollback(flag.project.key, flag.key, other_user, version_no=1)
 
-    def test_invalidates_cache(self, user, environment):
+    def test_invalidates_cache(self, user, environment, django_capture_on_commit_callbacks):
         from conftest import EnvironmentFlagFactory
         flag = _make_flag(user)
         service.update_flag(flag.project.key, flag.key, user, rollout_percentage=50)
         EnvironmentFlagFactory(feature_flag=flag, environment=environment)
         from apps.evaluation.services import FlagEvaluationService
         before = FlagEvaluationService._current_generation(flag.project_id, environment.id)
-        service.rollback(flag.project.key, flag.key, user, version_no=1)
+        with django_capture_on_commit_callbacks(execute=True):
+            service.rollback(flag.project.key, flag.key, user, version_no=1)
         assert FlagEvaluationService._current_generation(
             flag.project_id, environment.id
         ) != before
