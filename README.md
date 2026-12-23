@@ -640,7 +640,7 @@ Writing an `EvaluationLog` row synchronously puts a DB write in the hot path of 
 Scoping by environment means toggling a flag in staging does not evict production's cached copy, so staging activity cannot cause production cache misses. The generation lets one write invalidate a whole environment by advancing a counter, rather than finding and deleting every key ([ADR 0013](docs/adr/0013-invalidation-by-generation.md)).
 
 **Why is the cache invalidated on rule and segment changes too?**
-The cached payload embeds the flag's rules, targets, prerequisites, and the segments its rules reference, so any of those writes makes it stale. Segment edits fan out to every flag referencing that segment in a single bulk query.
+The cached payload embeds the flag's rules, targets, prerequisites, and the segments its rules reference, so any of those writes makes it stale. Segment edits fan out to every flag referencing that segment, through a bulk lookup that runs twice: once before COMMIT and once after, so a flag that starts using the segment in between is not missed ([ADR 0021](docs/adr/0021-environments-are-resolved-again-after-commit.md)).
 
 **Why are variation values stored in a JSONField?**
 A variation must hold a boolean, string, number, or arbitrary JSON object. `JSONField` covers all four without a column per type, and `value_type` records which one is stored so clients can deserialise it.

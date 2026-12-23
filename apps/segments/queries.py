@@ -82,25 +82,32 @@ class SegmentQuery:
         return payload
 
     @staticmethod
-    def referencing_flags(segment: Segment):
-        """Every flag with a rule pointing at `segment`.
+    def referencing_flag_ids(project_id: int, segment_key: str) -> set:
+        """Ids of every flag with a rule pointing at this segment.
 
         A segment edit changes the answer for all of them, so each one's cache
         must be evicted — without this, a segment change would take up to the
-        full cache TTL to take effect.
+        full cache TTL to take effect. Takes ids rather than a `Segment`
+        because the invalidation flush asks again after COMMIT (ADR 0021).
         """
-        from apps.flags.models import FeatureFlag
-
-        flag_ids = (
+        return set(
             Rule.objects
             .filter(
                 operator__in=Operator.segment_operators(),
-                value=segment.key,
-                flag__project_id=segment.project_id,
+                value=segment_key,
+                flag__project_id=project_id,
             )
             .values_list("flag_id", flat=True)
         )
-        return FeatureFlag.objects.filter(id__in=set(flag_ids))
+
+    @classmethod
+    def referencing_flags(cls, segment: Segment):
+        """Every flag with a rule pointing at `segment`."""
+        from apps.flags.models import FeatureFlag
+
+        return FeatureFlag.objects.filter(
+            id__in=cls.referencing_flag_ids(segment.project_id, segment.key)
+        )
 
     @staticmethod
     def is_referenced(segment: Segment) -> bool:

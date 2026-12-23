@@ -11,7 +11,7 @@ from apps.evaluation.services import FlagEvaluationService
 from apps.rules.models import Operator, Rule
 from apps.rules.services import RuleService
 from apps.segments.services import SegmentService
-from conftest import EnvironmentFlagFactory, VariationFactory
+from conftest import EnvironmentFlagFactory, VariationFactory, invalidation_state
 
 _service = SegmentService()
 _rules = RuleService()
@@ -190,6 +190,31 @@ class TestSegmentEditsInvalidateFlagCaches:
                 project_key=project.key, key=segment.key, user=user, rule_id=rule.id
             )
         assert _evaluate(flag, environment, "bob", plan="pro") is False
+
+
+@pytest.mark.django_db
+class TestUpdateSegmentIsAtomic:
+    def test_failed_audit_keeps_the_segment_and_invalidates_nothing(
+        self, user, project, targeted_flag, django_capture_on_commit_callbacks
+    ):
+        from unittest.mock import patch
+
+        from apps.audit.services import AuditService
+
+        _, environment, segment, *_ = targeted_flag
+        before = invalidation_state(environment)
+        with django_capture_on_commit_callbacks() as callbacks:
+            with patch.object(AuditService, "log", side_effect=RuntimeError):
+                with pytest.raises(RuntimeError):
+                    _service.update_segment(
+                        project_key=project.key, segment_key=segment.key, user=user,
+                        name="Renamed",
+                    )
+
+        segment.refresh_from_db()
+        assert segment.name == "Beta Testers"
+        assert callbacks == []
+        assert invalidation_state(environment) == before
 
 
 @pytest.mark.django_db

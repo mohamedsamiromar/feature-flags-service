@@ -314,8 +314,8 @@ A segment names a group of users once so many flags can target it.
 | `DELETE /segments/{key}/rules/{id}/` | Delete a condition. | `SegmentService.delete_rule` |
 
 > **Every** segment mutation evicts the cache of every flag whose rules reference that
-> segment, resolved in one bulk query. Without it a membership change would wait out the
-> full 300s TTL.
+> segment. The lookup is in bulk, not per flag, and runs twice: before and after COMMIT.
+> Without the eviction, a membership change would wait out the full 300s TTL.
 
 ### 5.5 Targeting rules — `/api/v1/rules/`
 
@@ -487,9 +487,12 @@ Docker Compose; Postman collection.
   the `EnvironmentFlag` values; these serve as global defaults.
 - **Prerequisite chains cost a cache read each.** One evaluation resolves one cached
   entry per flag in the chain — no DB, but not free for deep chains.
-- **`delete_segment` check-then-delete is not transactional.** A rule created
-  concurrently with a segment delete could leave a dangling reference. Benign, because
-  unknown segments fail closed — do *not* "fix" it by inverting that fallback.
+- **`delete_segment` check-then-delete takes no lock.** It runs in one transaction, but
+  that gives all-or-nothing, not isolation: a rule created concurrently with a segment
+  delete could still leave a dangling reference. The delete invalidates nothing, so a flag
+  cached between the two commits keeps matching the deleted segment's members until the TTL,
+  and config pollers keep it until that environment's next change. After that it is benign,
+  because unknown segments fail closed — do *not* "fix" it by inverting that fallback.
 
 ---
 

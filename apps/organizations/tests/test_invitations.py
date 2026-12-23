@@ -157,6 +157,18 @@ class TestInviting:
         assert resp.status_code == 409
         assert Invitation.objects.count() == 1
 
+    def test_losing_an_invite_race_is_a_409(self, org, admin, invitee):
+        """Two concurrent invites both pass the `pending_exists` check, and the
+        loser hits the unique constraint. Patching the check reproduces that."""
+        from unittest.mock import patch
+
+        from apps.organizations.queries import InvitationQuery
+
+        with patch.object(InvitationQuery, "pending_exists", return_value=False):
+            assert _invite(_client(admin), org, invitee.username).status_code == 201
+            assert _invite(_client(admin), org, invitee.username).status_code == 409
+        assert Invitation.objects.count() == 1
+
     def test_can_reinvite_after_decline(self, org, admin, invitee):
         first = _invite(_client(admin), org, invitee.username).data
         _client(invitee).post(f"{MINE}/{first['id']}/decline/")
