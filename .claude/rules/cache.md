@@ -10,13 +10,16 @@ paths:
 # Cache invalidation
 
 Why it works this way: [ADR 0013](../../docs/adr/0013-invalidation-by-generation.md) and,
-for when invalidation runs, [ADR 0020](../../docs/adr/0020-atomic-writes-and-deferred-invalidation.md).
+for when invalidation runs, [ADR 0020](../../docs/adr/0020-atomic-writes-and-deferred-invalidation.md)
+and [ADR 0021](../../docs/adr/0021-environments-are-resolved-again-after-commit.md).
 
 ## What to call
 
 - After any mutation that changes what a flag serves (flag config, variations, rules,
   targets, prerequisites), call `FlagService.invalidate_flag_caches(flag)`.
-- For a mutation affecting many flags at once, such as a segment edit, call
+- After a segment mutation, call `FlagService.invalidate_segment_caches(segment)`. Don't look
+  up its flags yourself: a flag that starts using the segment before you commit would be missed.
+- For any other mutation affecting many flags at once, call
   `FlagService.invalidate_many_flag_caches(flags)`. It resolves every flag's environments
   in **one** query instead of one per flag.
 - The cached payload embeds rules, targets, prerequisites, and the resolved segments those
@@ -57,21 +60,24 @@ fan-out cost one advance per environment.
 
 ## Invalidation is deferred to COMMIT, so call it anywhere
 
-`FlagService._advance_and_bump` does not do the work when called. It adds the environments
-to a pending set on the DB connection and registers a flush with `transaction.on_commit`.
-The first flush after COMMIT advances and bumps the whole set; later ones find it empty.
+`FlagService._advance_and_bump` does not do the work when called. It adds the environments,
+and the flags or segments that changed, to pending sets on the DB connection and registers a
+flush with `transaction.on_commit`. The first flush after COMMIT looks the environments up
+again, then advances and bumps them all; later ones find nothing pending.
 
 - **Call `invalidate_*` anywhere**, inside `transaction.atomic()` or not. Outside a
   transaction the flush runs at once; inside, after the outermost COMMIT; on rollback,
   never.
-- **Resolve env ids eagerly**, in the caller, inside the transaction. `delete_flag` must:
-  after the cascade, nothing says which environments held the flag.
+- **Environments are resolved twice**, eagerly inside the transaction and again after COMMIT,
+  and the flush invalidates the union. The `invalidate_*` methods do both. The eager lookup
+  alone misses an environment another transaction adds before you commit; the late one alone
+  misses `delete_flag`, because after the cascade nothing says which environments held the flag.
+- **Use `_invalidate_env_caches` only when you already know every environment.** It skips the
+  second lookup.
 - **Never call `FlagEvaluationService.advance_generation` or
   `EnvironmentQuery.bump_config_versions` directly.** That skips the deferral.
 - **Wrap every service method that writes more than one row in `transaction.atomic()`**,
-  so a failure partway leaves nothing behind and invalidates nothing. So far only
-  `create_flag`, `delete_flag` and `SDKKeyService.rotate` are wrapped; the rest follow in
-  the second #14 PR, so don't assume an unwrapped method is all-or-nothing.
+  so a failure partway leaves nothing behind and invalidates nothing.
 - **A new `on_commit` callback must survive being skipped.** If the flush raises (Redis
   down), Django skips every later callback in that transaction. The flush stays
   `robust=False`; design around it rather than changing that.

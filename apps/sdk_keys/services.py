@@ -26,42 +26,44 @@ class SDKKeyService:
         Returns (sdk_key, full_key). full_key is shown once — callers must
         surface it immediately; it cannot be recovered from the database.
         """
-        environment = EnvironmentQuery.get_for_member(environment_id, user)
-        AccessService.assert_can_write(user, environment.project)
+        with transaction.atomic():
+            environment = EnvironmentQuery.get_for_member(environment_id, user)
+            AccessService.assert_can_write(user, environment.project)
 
-        full_key, prefix, hashed = KeyGenerator.generate(key_type)
-        sdk_key = SDKKeyQuery.create(
-            name=name,
-            prefix=prefix,
-            hashed_key=hashed,
-            environment_id=environment_id,
-            key_type=key_type,
-        )
-        AuditService.log(
-            user=user,
-            action=AuditService.CREATE,
-            entity=sdk_key,
-            old_value=None,
-            new_value=AuditService.snapshot(sdk_key),
-        )
-        return sdk_key, full_key
+            full_key, prefix, hashed = KeyGenerator.generate(key_type)
+            sdk_key = SDKKeyQuery.create(
+                name=name,
+                prefix=prefix,
+                hashed_key=hashed,
+                environment_id=environment_id,
+                key_type=key_type,
+            )
+            AuditService.log(
+                user=user,
+                action=AuditService.CREATE,
+                entity=sdk_key,
+                old_value=None,
+                new_value=AuditService.snapshot(sdk_key),
+            )
+            return sdk_key, full_key
 
     def revoke(self, pk, user) -> SDKKey:
-        sdk_key = SDKKeyQuery.get_for_member(pk, user)
-        AccessService.assert_can_write(user, sdk_key.environment.project)
-        if not sdk_key.is_active:
-            raise APIError(Error.ALREADY_IN_STATE, extra=["Key", "revoked"])
+        with transaction.atomic():
+            sdk_key = SDKKeyQuery.get_for_member(pk, user)
+            AccessService.assert_can_write(user, sdk_key.environment.project)
+            if not sdk_key.is_active:
+                raise APIError(Error.ALREADY_IN_STATE, extra=["Key", "revoked"])
 
-        old_snapshot = AuditService.snapshot(sdk_key)
-        self._deactivate(sdk_key)
-        AuditService.log(
-            user=user,
-            action=AuditService.REVOKE,
-            entity=sdk_key,
-            old_value=old_snapshot,
-            new_value=AuditService.snapshot(sdk_key),
-        )
-        return sdk_key
+            old_snapshot = AuditService.snapshot(sdk_key)
+            self._deactivate(sdk_key)
+            AuditService.log(
+                user=user,
+                action=AuditService.REVOKE,
+                entity=sdk_key,
+                old_value=old_snapshot,
+                new_value=AuditService.snapshot(sdk_key),
+            )
+            return sdk_key
 
     def rotate(self, pk, user):
         """Deactivate the old key and issue a replacement with the same metadata.

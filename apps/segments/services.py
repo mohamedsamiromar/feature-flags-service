@@ -1,3 +1,5 @@
+from django.db import transaction
+
 from apps.audit.services import AuditService
 from apps.core.errors import APIError, Error
 from apps.flags.services import FlagService
@@ -35,9 +37,7 @@ class SegmentService:
         return SegmentQuery.get_in_project(key, project)
 
     def _invalidate_referencing_flags(self, segment: Segment) -> None:
-        FlagService.invalidate_many_flag_caches(
-            SegmentQuery.referencing_flags(segment)
-        )
+        FlagService.invalidate_segment_caches(segment)
 
     # ------------------------------------------------------------------
     # Segment CRUD
@@ -50,61 +50,64 @@ class SegmentService:
         return self._segment(project_key, user, key)
 
     def create_segment(self, project_key: str, user, **kwargs) -> Segment:
-        project = self._project(project_key, user, write=True)
-        key = kwargs.get("key")
-        if SegmentQuery.exists_with_key(project, key):
-            raise APIError(Error.DUPLICATE_KEY, extra=["segment", key])
+        with transaction.atomic():
+            project = self._project(project_key, user, write=True)
+            key = kwargs.get("key")
+            if SegmentQuery.exists_with_key(project, key):
+                raise APIError(Error.DUPLICATE_KEY, extra=["segment", key])
 
-        segment = SegmentQuery.create(project=project, **kwargs)
-        AuditService.log(
-            user=user,
-            action=AuditService.CREATE,
-            entity=segment,
-            old_value=None,
-            new_value=AuditService.snapshot(segment),
-        )
-        return segment
+            segment = SegmentQuery.create(project=project, **kwargs)
+            AuditService.log(
+                user=user,
+                action=AuditService.CREATE,
+                entity=segment,
+                old_value=None,
+                new_value=AuditService.snapshot(segment),
+            )
+            return segment
 
     # The lookup arg is `segment_key`, not `key`, precisely so that a caller
     # splatting serializer data containing a "key" field cannot collide with it
     # (that collision is a TypeError, i.e. a 500, not a validation error).
     def update_segment(self, project_key: str, segment_key: str, user, **kwargs) -> Segment:
-        segment = self._segment(project_key, user, segment_key, write=True)
-        # `key` is the handle targeting rules reference by value; letting it
-        # change would orphan every rule pointing at this segment. Rejected
-        # loudly rather than dropped silently, so a caller who tries is told.
-        new_key = kwargs.pop("key", None)
-        if new_key is not None and new_key != segment.key:
-            raise APIError(Error.IMMUTABLE_FIELD, extra=["key"])
+        with transaction.atomic():
+            segment = self._segment(project_key, user, segment_key, write=True)
+            # `key` is the handle targeting rules reference by value; letting it
+            # change would orphan every rule pointing at this segment. Rejected
+            # loudly rather than dropped silently, so a caller who tries is told.
+            new_key = kwargs.pop("key", None)
+            if new_key is not None and new_key != segment.key:
+                raise APIError(Error.IMMUTABLE_FIELD, extra=["key"])
 
-        old_snapshot = AuditService.snapshot(segment)
-        for attr, value in kwargs.items():
-            setattr(segment, attr, value)
-        SegmentQuery.save(segment)
-        self._invalidate_referencing_flags(segment)
+            old_snapshot = AuditService.snapshot(segment)
+            for attr, value in kwargs.items():
+                setattr(segment, attr, value)
+            SegmentQuery.save(segment)
+            self._invalidate_referencing_flags(segment)
 
-        AuditService.log(
-            user=user,
-            action=AuditService.UPDATE,
-            entity=segment,
-            old_value=old_snapshot,
-            new_value=AuditService.snapshot(segment),
-        )
-        return segment
+            AuditService.log(
+                user=user,
+                action=AuditService.UPDATE,
+                entity=segment,
+                old_value=old_snapshot,
+                new_value=AuditService.snapshot(segment),
+            )
+            return segment
 
     def delete_segment(self, project_key: str, key: str, user) -> None:
-        segment = self._segment(project_key, user, key, write=True)
-        # Refuse rather than leave rules pointing at a segment that no longer
-        # exists — a dangling reference would quietly change what a flag serves.
-        if SegmentQuery.is_referenced(segment):
-            raise APIError(Error.SEGMENT_IN_USE)
+        with transaction.atomic():
+            segment = self._segment(project_key, user, key, write=True)
+            # Refuse rather than leave rules pointing at a segment that no longer
+            # exists — a dangling reference would quietly change what a flag serves.
+            if SegmentQuery.is_referenced(segment):
+                raise APIError(Error.SEGMENT_IN_USE)
 
-        old_snapshot = AuditService.snapshot(segment)
-        SegmentQuery.delete(segment)
+            old_snapshot = AuditService.snapshot(segment)
+            SegmentQuery.delete(segment)
 
-        AuditService.log_delete(
-            user=user, entity=segment, old_value=old_snapshot
-        )
+            AuditService.log_delete(
+                user=user, entity=segment, old_value=old_snapshot
+            )
 
     # ------------------------------------------------------------------
     # Segment membership — individual users
@@ -119,33 +122,35 @@ class SegmentService:
         Idempotent, and moving a user from the include list to the exclude list
         is an update of the same row — a user can never be both.
         """
-        segment = self._segment(project_key, user, key, write=True)
-        existing = SegmentTargetQuery.find(segment, user_key)
-        old_snapshot = AuditService.snapshot(existing) if existing else None
+        with transaction.atomic():
+            segment = self._segment(project_key, user, key, write=True)
+            existing = SegmentTargetQuery.find(segment, user_key)
+            old_snapshot = AuditService.snapshot(existing) if existing else None
 
-        target, created = SegmentTargetQuery.upsert(segment, user_key, excluded)
-        self._invalidate_referencing_flags(segment)
+            target, created = SegmentTargetQuery.upsert(segment, user_key, excluded)
+            self._invalidate_referencing_flags(segment)
 
-        AuditService.log(
-            user=user,
-            action=AuditService.CREATE if created else AuditService.UPDATE,
-            entity=target,
-            old_value=old_snapshot,
-            new_value=AuditService.snapshot(target),
-        )
-        return target, created
+            AuditService.log(
+                user=user,
+                action=AuditService.CREATE if created else AuditService.UPDATE,
+                entity=target,
+                old_value=old_snapshot,
+                new_value=AuditService.snapshot(target),
+            )
+            return target, created
 
     def remove_target(self, project_key: str, key: str, user, user_key: str) -> None:
-        segment = self._segment(project_key, user, key, write=True)
-        target = SegmentTargetQuery.get_for_segment(segment, user_key)
+        with transaction.atomic():
+            segment = self._segment(project_key, user, key, write=True)
+            target = SegmentTargetQuery.get_for_segment(segment, user_key)
 
-        old_snapshot = AuditService.snapshot(target)
-        SegmentTargetQuery.delete(target)
-        self._invalidate_referencing_flags(segment)
+            old_snapshot = AuditService.snapshot(target)
+            SegmentTargetQuery.delete(target)
+            self._invalidate_referencing_flags(segment)
 
-        AuditService.log_delete(
-            user=user, entity=target, old_value=old_snapshot
-        )
+            AuditService.log_delete(
+                user=user, entity=target, old_value=old_snapshot
+            )
 
     # ------------------------------------------------------------------
     # Segment membership — attribute rules
@@ -178,52 +183,55 @@ class SegmentService:
             raise APIError(Error.NON_NUMERIC_COMPARISON, extra=[operator, value])
 
     def create_rule(self, project_key: str, key: str, user, **kwargs):
-        segment = self._segment(project_key, user, key, write=True)
-        self._assert_not_nested(kwargs.get("operator"))
-        self._assert_numeric_value(kwargs.get("operator"), kwargs.get("value"))
-        rule = SegmentRuleQuery.create(segment=segment, **kwargs)
-        self._invalidate_referencing_flags(segment)
+        with transaction.atomic():
+            segment = self._segment(project_key, user, key, write=True)
+            self._assert_not_nested(kwargs.get("operator"))
+            self._assert_numeric_value(kwargs.get("operator"), kwargs.get("value"))
+            rule = SegmentRuleQuery.create(segment=segment, **kwargs)
+            self._invalidate_referencing_flags(segment)
 
-        AuditService.log(
-            user=user,
-            action=AuditService.CREATE,
-            entity=rule,
-            old_value=None,
-            new_value=AuditService.snapshot(rule),
-        )
-        return rule
+            AuditService.log(
+                user=user,
+                action=AuditService.CREATE,
+                entity=rule,
+                old_value=None,
+                new_value=AuditService.snapshot(rule),
+            )
+            return rule
 
     def update_rule(self, project_key: str, key: str, user, rule_id, **kwargs):
-        segment = self._segment(project_key, user, key, write=True)
-        rule = SegmentRuleQuery.get_for_segment(segment, rule_id)
-        self._assert_not_nested(kwargs.get("operator", rule.operator))
-        self._assert_numeric_value(
-            kwargs.get("operator", rule.operator), kwargs.get("value", rule.value)
-        )
+        with transaction.atomic():
+            segment = self._segment(project_key, user, key, write=True)
+            rule = SegmentRuleQuery.get_for_segment(segment, rule_id)
+            self._assert_not_nested(kwargs.get("operator", rule.operator))
+            self._assert_numeric_value(
+                kwargs.get("operator", rule.operator), kwargs.get("value", rule.value)
+            )
 
-        old_snapshot = AuditService.snapshot(rule)
-        for attr, value in kwargs.items():
-            setattr(rule, attr, value)
-        SegmentRuleQuery.save(rule)
-        self._invalidate_referencing_flags(segment)
+            old_snapshot = AuditService.snapshot(rule)
+            for attr, value in kwargs.items():
+                setattr(rule, attr, value)
+            SegmentRuleQuery.save(rule)
+            self._invalidate_referencing_flags(segment)
 
-        AuditService.log(
-            user=user,
-            action=AuditService.UPDATE,
-            entity=rule,
-            old_value=old_snapshot,
-            new_value=AuditService.snapshot(rule),
-        )
-        return rule
+            AuditService.log(
+                user=user,
+                action=AuditService.UPDATE,
+                entity=rule,
+                old_value=old_snapshot,
+                new_value=AuditService.snapshot(rule),
+            )
+            return rule
 
     def delete_rule(self, project_key: str, key: str, user, rule_id) -> None:
-        segment = self._segment(project_key, user, key, write=True)
-        rule = SegmentRuleQuery.get_for_segment(segment, rule_id)
+        with transaction.atomic():
+            segment = self._segment(project_key, user, key, write=True)
+            rule = SegmentRuleQuery.get_for_segment(segment, rule_id)
 
-        old_snapshot = AuditService.snapshot(rule)
-        SegmentRuleQuery.delete(rule)
-        self._invalidate_referencing_flags(segment)
+            old_snapshot = AuditService.snapshot(rule)
+            SegmentRuleQuery.delete(rule)
+            self._invalidate_referencing_flags(segment)
 
-        AuditService.log_delete(
-            user=user, entity=rule, old_value=old_snapshot
-        )
+            AuditService.log_delete(
+                user=user, entity=rule, old_value=old_snapshot
+            )

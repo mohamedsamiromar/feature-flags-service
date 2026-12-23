@@ -162,3 +162,39 @@ class TestRotateIsAtomic:
         old.refresh_from_db()
         assert old.is_active is True
         assert SDKKey.objects.filter(environment=environment).count() == 1
+
+
+@pytest.mark.django_db
+class TestCreateKeyIsAtomic:
+    def test_failed_audit_leaves_no_key(self, user, environment):
+        """The caller never sees the raw key, so the row would be a live
+        credential nobody holds and nothing records."""
+        from unittest.mock import patch
+
+        from apps.audit.services import AuditService
+
+        with patch.object(AuditService, "log", side_effect=RuntimeError):
+            with pytest.raises(RuntimeError):
+                service.create_key(
+                    user=user,
+                    environment_id=environment.id,
+                    name="My Key",
+                    key_type=SDKKey.KeyType.SERVER,
+                )
+
+        assert not SDKKey.objects.filter(environment=environment).exists()
+
+
+@pytest.mark.django_db
+class TestRevokeIsAtomic:
+    def test_failed_audit_leaves_the_key_active(self, user, sdk_key):
+        from unittest.mock import patch
+
+        from apps.audit.services import AuditService
+
+        with patch.object(AuditService, "log", side_effect=RuntimeError):
+            with pytest.raises(RuntimeError):
+                service.revoke(pk=sdk_key.pk, user=user)
+
+        sdk_key.refresh_from_db()
+        assert sdk_key.is_active is True

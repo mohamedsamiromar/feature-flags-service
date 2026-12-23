@@ -66,6 +66,21 @@ def join_via_invitation(inviter_client, org_slug: str, user, role) -> None:
     assert accepted.status_code == 200, accepted.data
 
 
+def invalidation_state(environment) -> tuple:
+    """``(generation, config_version)``: what an invalidation moves.
+
+    Equal before and after means nothing was invalidated; each invalidating
+    transaction moves both by exactly one.
+    """
+    from apps.evaluation.services import FlagEvaluationService
+
+    environment.refresh_from_db(fields=["config_version"])
+    generation = FlagEvaluationService._current_generation(
+        environment.project_id, environment.id
+    )
+    return generation, environment.config_version
+
+
 # ---------------------------------------------------------------------------
 # Factories
 # ---------------------------------------------------------------------------
@@ -271,9 +286,9 @@ def _clear_flag_cache():
 def _clear_pending_invalidations():
     """Drop invalidations left pending by a rolled-back transaction.
 
-    A rollback discards the on-commit flush but leaves its envs in the pending
-    set on the connection (ADR 0020). In production the next flush advances
-    them, harmlessly. Between tests that would be one test's envs flushed by
+    A rollback discards the on-commit flush but leaves what it queued in the
+    pending sets on the connection (ADR 0020, 0021). In production the next
+    flush advances them, harmlessly. Between tests that would be one test's envs flushed by
     the next, which shifts an exact generation or config_version assertion.
     """
     from django.db import connections
@@ -282,9 +297,10 @@ def _clear_pending_invalidations():
 
     def clear():
         for connection in connections.all(initialized_only=True):
-            pending = getattr(connection, FlagService._PENDING_ATTR, None)
-            if pending:
-                pending.clear()
+            for attr in FlagService._PENDING_ATTRS:
+                pending = getattr(connection, attr, None)
+                if pending:
+                    pending.clear()
 
     clear()
     yield

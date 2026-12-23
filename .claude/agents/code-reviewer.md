@@ -26,9 +26,11 @@ Check, in this order:
    No business logic in views or serializers. Cross-entity checks belong in the service.
    An `update_*` service method takes `<entity>_key`, never `key`.
 3. **Cache and generations** (`cache.md`). Does every mutation that changes what a flag
-   serves call `FlagService.invalidate_flag_caches` or `invalidate_many_flag_caches`? It
-   defers to COMMIT, so calling it inside `transaction.atomic()` is correct; are env ids
-   resolved eagerly, before any cascade? Is `advance_generation` or
+   serves call `FlagService.invalidate_flag_caches`, `invalidate_many_flag_caches` or, for
+   a segment, `invalidate_segment_caches`? They defer to COMMIT, so calling them inside
+   `transaction.atomic()` is correct. Are environments resolved both eagerly (before any
+   cascade) and again after COMMIT (ADR 0021)? `_invalidate_env_caches` skips the second
+   lookup, so is it used only where every environment is already known? Is `advance_generation` or
    `bump_config_versions` ever called directly, bypassing the deferral? Is any cache key built
    by hand?
 4. **Audit** (`audit.md`). Every successful mutation is logged, deletes use `log_delete`,

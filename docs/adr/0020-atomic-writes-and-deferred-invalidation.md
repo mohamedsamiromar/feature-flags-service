@@ -3,6 +3,8 @@
 **Status:** Accepted. It supersedes in part
 [0013](0013-invalidation-by-generation.md): its consequence "Never invalidate inside
 `transaction.atomic()`" no longer applies. The generation design stands.
+Superseded in part by [0021](0021-environments-are-resolved-again-after-commit.md): when
+environments are resolved.
 
 ## Context
 

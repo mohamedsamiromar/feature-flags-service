@@ -14,16 +14,20 @@ per-flag entries, so the stale copy gets cached under v+1. The ETag is only
 the version, so an SDK holding "v+1" gets a 304 on every later poll, even
 after the cache expires, until some unrelated change bumps the version again.
 
-The interleaving is forced deterministically: `_build_flag_data` runs after the
-reader has loaded its row and before it calls `cache.set`, so the writer is
-injected there. Only that seam is patched; the ORM, Redis, and the HTTP
-stack are real.
+The kill-switch classes force that interleaving deterministically:
+`_build_flag_data` runs after the reader has loaded its row and before it calls
+`cache.set`, so the writer is injected there. They failed before the
+per-environment cache generation (see `FlagEvaluationService._current_generation`),
+and control tests run the same flow without the injected write, so the harness
+itself is not what decides the outcome.
 
-These failed before the fix (the per-environment cache generation, see
-`FlagEvaluationService._current_generation`) — written first, against the
-engine as it was, to confirm the race was real. Every one has a control twin
-that runs the same flow without the injected write, so the harness itself is
-not what decides the outcome.
+`TestEnvironmentAddedDuringAWrite` covers a different race, between two writers
+(ADR 0021): one commits a new environment after the other has looked up which
+environments to invalidate, and before it commits. Its seam is
+`AuditService.log`, and the second writer runs on its own connection. It failed
+before the post-commit lookup, and it has no control tests.
+
+Only those seams are patched; the ORM, Redis, and the HTTP stack are real.
 
 Why `transaction=True`, and why a capture block would be wrong here
 (issue #14, ADR 0020): invalidation runs in an `on_commit` flush. The race
@@ -38,14 +42,25 @@ also relies on `ATOMIC_REQUESTS` being off, so the reader's request is not
 one long transaction either.
 """
 
-from contextlib import ExitStack
+import threading
+from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
 import pytest
+from django.db import connection, connections
 
+from apps.audit.services import AuditService
 from apps.evaluation.services import FlagEvaluationService
 from apps.flags.services import FlagService
-from conftest import EnvironmentFlagFactory, FeatureFlagFactory, VariationFactory
+from apps.rules.services import RuleService
+from apps.segments.services import SegmentService
+from conftest import (
+    EnvironmentFactory,
+    EnvironmentFlagFactory,
+    FeatureFlagFactory,
+    VariationFactory,
+    invalidation_state,
+)
 
 EVALUATE = "/api/v1/sdk/evaluate/"
 CONFIG = "/api/v1/sdk/flags/config/"
@@ -123,6 +138,49 @@ def _poll_between_flush_steps(poller):
         patch.object(EnvironmentQuery, "bump_config_versions", new=bump_then_poll)
     )
     return stack
+
+
+@contextmanager
+def _second_connection_commits_first(writer):
+    """Run `writer` on its own connection, inside the block's first transaction.
+
+    Every audited write logs after its invalidation call and before its COMMIT,
+    so the first `AuditService.log` is the point where the outer write has
+    looked up its environments but not committed. That order is asserted: with
+    the lookup after the audit, it would see `writer`'s rows, and these tests
+    would pass without the post-commit lookup they exist to check.
+
+    `writer` audits too: only the first call starts a thread, and every call
+    reaches the real `log`.
+    """
+    real_log = AuditService.log
+    started, errors = [], []
+
+    def run():
+        try:
+            writer()
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            connections.close_all()
+
+    def log(*args, **kwargs):
+        if not started:
+            started.append(True)
+            assert any(
+                getattr(connection, attr, None) for attr in FlagService._PENDING_ATTRS
+            ), "nothing pending: the outer write audits first, or queued nothing"
+            thread = threading.Thread(target=run, daemon=True)
+            thread.start()
+            thread.join(timeout=20)
+            assert not thread.is_alive(), "the second writer is blocked"
+            if errors:
+                raise errors[0]
+        return real_log(*args, **kwargs)
+
+    with patch.object(AuditService, "log", new=staticmethod(log)):
+        yield
+    assert started, "the outer write never audited, so nothing was interleaved"
 
 
 def _evaluate(api_client, sdk_key, flag_key):
@@ -259,3 +317,67 @@ class TestConfigDownloadAfterConcurrentKillSwitch:
         assert not (still_current and holds_stale_body), (
             "SDK is told its stale config is current"
         )
+
+
+# ---------------------------------------------------------------------------
+# An environment that joins while a write is uncommitted (ADR 0021)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.django_db(transaction=True)
+class TestEnvironmentAddedDuringAWrite:
+    """The write looks up its environments before COMMIT, so it cannot see one
+    that another transaction commits in the meantime. Readers there may already
+    have cached the pre-write content, so the flush has to look again.
+    """
+
+    @pytest.mark.parametrize("already_live", [True, False])
+    def test_rule_reaches_an_environment_that_just_turned_the_flag_on(
+        self, user, project, environment, already_live
+    ):
+        """With `already_live` False the flag has no EnvironmentFlag, so the
+        first lookup finds nothing and the flush must still be registered."""
+        staging = EnvironmentFactory(project=project, name="staging")
+        flag = FeatureFlagFactory(project=project)
+        if already_live:
+            EnvironmentFlagFactory(feature_flag=flag, environment=environment)
+        seen = {}
+
+        def turn_on_in_staging():
+            FlagService().toggle_environment(project.key, flag.key, user, staging.name)
+            seen["staging"] = invalidation_state(staging)
+
+        with _second_connection_commits_first(turn_on_in_staging):
+            RuleService().create(user, {
+                "flag": flag, "attribute": "plan", "operator": "eq", "value": "pro",
+                "priority": 1,
+            })
+
+        generation, version = seen["staging"]
+        assert invalidation_state(staging) == (generation + 1, version + 1)
+
+    @pytest.mark.parametrize("already_referenced", [True, False])
+    def test_segment_edit_reaches_a_flag_that_just_started_using_it(
+        self, user, project, environment, already_referenced
+    ):
+        """With `already_referenced` False the first lookup finds nothing at
+        all, and the flush must still be registered."""
+        staging = EnvironmentFactory(project=project, name="staging")
+        SegmentService().create_segment(project.key, user, name="Beta", key="beta")
+        in_beta = {"attribute": "", "operator": "in_segment", "value": "beta", "priority": 1}
+        if already_referenced:
+            known = FeatureFlagFactory(project=project)
+            EnvironmentFlagFactory(feature_flag=known, environment=environment)
+            RuleService().create(user, {"flag": known, **in_beta})
+        late = FeatureFlagFactory(project=project)
+        EnvironmentFlagFactory(feature_flag=late, environment=staging)
+        seen = {}
+
+        def start_using_the_segment():
+            RuleService().create(user, {"flag": late, **in_beta})
+            seen["staging"] = invalidation_state(staging)
+
+        with _second_connection_commits_first(start_using_the_segment):
+            SegmentService().update_segment(project.key, "beta", user, name="Beta 2")
+
+        generation, version = seen["staging"]
+        assert invalidation_state(staging) == (generation + 1, version + 1)

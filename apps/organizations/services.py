@@ -67,33 +67,35 @@ class OrganizationService:
     """
 
     def create(self, user, name: str, slug: str = None) -> Organization:
-        slug = self._unique_slug(slug or name)
-        org = OrganizationQuery.create(name=name, slug=slug)
-        membership = MembershipQuery.create(
-            organization=org, user=user, role=Role.OWNER
-        )
-        AuditService.log(
-            user=user,
-            action=AuditService.CREATE,
-            entity=org,
-            old_value=None,
-            new_value=AuditService.snapshot(org),
-        )
-        AuditService.log(
-            user=user,
-            action=AuditService.CREATE,
-            entity=membership,
-            old_value=None,
-            new_value=AuditService.snapshot(membership),
-        )
-        return org
+        with transaction.atomic():
+            slug = self._unique_slug(slug or name)
+            org = OrganizationQuery.create(name=name, slug=slug)
+            membership = MembershipQuery.create(
+                organization=org, user=user, role=Role.OWNER
+            )
+            AuditService.log(
+                user=user,
+                action=AuditService.CREATE,
+                entity=org,
+                old_value=None,
+                new_value=AuditService.snapshot(org),
+            )
+            AuditService.log(
+                user=user,
+                action=AuditService.CREATE,
+                entity=membership,
+                old_value=None,
+                new_value=AuditService.snapshot(membership),
+            )
+            return org
 
     def delete(self, user, slug: str) -> None:
-        org = OrganizationQuery.get_for_member(slug, user)
-        AccessService.assert_is_owner(user, org.id)
-        old_snapshot = AuditService.snapshot(org)
-        OrganizationQuery.delete(org)
-        AuditService.log_delete(user=user, entity=org, old_value=old_snapshot)
+        with transaction.atomic():
+            org = OrganizationQuery.get_for_member(slug, user)
+            AccessService.assert_is_owner(user, org.id)
+            old_snapshot = AuditService.snapshot(org)
+            OrganizationQuery.delete(org)
+            AuditService.log_delete(user=user, entity=org, old_value=old_snapshot)
 
     @staticmethod
     def _unique_slug(source: str) -> str:
@@ -119,39 +121,41 @@ class MembershipService:
     """
 
     def change_role(self, actor, slug: str, user_id, role: str) -> Membership:
-        org = OrganizationQuery.get_for_member(slug, actor)
-        actor_role = AccessService.assert_can_admin(actor, org.id)
-        membership = MembershipQuery.get(org, user_id)
-        self._assert_may_touch_owner_rank(actor_role, role, membership.role)
-        # Never leave an org with zero owners.
-        if membership.role == Role.OWNER and role != Role.OWNER:
-            self._assert_not_last_owner(org)
+        with transaction.atomic():
+            org = OrganizationQuery.get_for_member(slug, actor)
+            actor_role = AccessService.assert_can_admin(actor, org.id)
+            membership = MembershipQuery.get(org, user_id)
+            self._assert_may_touch_owner_rank(actor_role, role, membership.role)
+            # Never leave an org with zero owners.
+            if membership.role == Role.OWNER and role != Role.OWNER:
+                self._assert_not_last_owner(org)
 
-        old_snapshot = AuditService.snapshot(membership)
-        membership.role = role
-        MembershipQuery.save(membership, update_fields=["role", "updated_at"])
-        AuditService.log(
-            user=actor,
-            action=AuditService.UPDATE,
-            entity=membership,
-            old_value=old_snapshot,
-            new_value=AuditService.snapshot(membership),
-        )
-        return membership
+            old_snapshot = AuditService.snapshot(membership)
+            membership.role = role
+            MembershipQuery.save(membership, update_fields=["role", "updated_at"])
+            AuditService.log(
+                user=actor,
+                action=AuditService.UPDATE,
+                entity=membership,
+                old_value=old_snapshot,
+                new_value=AuditService.snapshot(membership),
+            )
+            return membership
 
     def remove(self, actor, slug: str, user_id) -> None:
-        org = OrganizationQuery.get_for_member(slug, actor)
-        actor_role = AccessService.assert_can_admin(actor, org.id)
-        membership = MembershipQuery.get(org, user_id)
-        self._assert_may_touch_owner_rank(actor_role, membership.role)
-        if membership.role == Role.OWNER:
-            self._assert_not_last_owner(org)
+        with transaction.atomic():
+            org = OrganizationQuery.get_for_member(slug, actor)
+            actor_role = AccessService.assert_can_admin(actor, org.id)
+            membership = MembershipQuery.get(org, user_id)
+            self._assert_may_touch_owner_rank(actor_role, membership.role)
+            if membership.role == Role.OWNER:
+                self._assert_not_last_owner(org)
 
-        old_snapshot = AuditService.snapshot(membership)
-        MembershipQuery.delete(membership)
-        AuditService.log_delete(
-            user=actor, entity=membership, old_value=old_snapshot
-        )
+            old_snapshot = AuditService.snapshot(membership)
+            MembershipQuery.delete(membership)
+            AuditService.log_delete(
+                user=actor, entity=membership, old_value=old_snapshot
+            )
 
     @staticmethod
     def _assert_may_touch_owner_rank(actor_role: str, *roles: str) -> None:
@@ -186,34 +190,35 @@ class InvitationService:
     """
 
     def invite(self, actor, slug: str, username: str, role: str) -> Invitation:
-        org = OrganizationQuery.get_for_member(slug, actor)
-        actor_role = AccessService.assert_can_admin(actor, org.id)
-        MembershipService._assert_may_touch_owner_rank(actor_role, role)
+        with transaction.atomic():
+            org = OrganizationQuery.get_for_member(slug, actor)
+            actor_role = AccessService.assert_can_admin(actor, org.id)
+            MembershipService._assert_may_touch_owner_rank(actor_role, role)
 
-        invitee = UserQuery.get_by_username(username)
-        if MembershipQuery.role_for(invitee, org.id) is not None:
-            raise APIError(Error.ALREADY_IN_STATE, extra=["User", "a member"])
-        if InvitationQuery.pending_exists(org, invitee):
-            raise APIError(Error.ALREADY_IN_STATE, extra=["User", "invited"])
+            invitee = UserQuery.get_by_username(username)
+            if MembershipQuery.role_for(invitee, org.id) is not None:
+                raise APIError(Error.ALREADY_IN_STATE, extra=["User", "a member"])
+            if InvitationQuery.pending_exists(org, invitee):
+                raise APIError(Error.ALREADY_IN_STATE, extra=["User", "invited"])
 
-        try:
-            # Savepoint: two concurrent invites both pass the check above, and
-            # the loser hits the partial unique constraint instead.
-            with transaction.atomic():
-                invitation = InvitationQuery.create(
-                    organization=org, invitee=invitee, invited_by=actor, role=role
-                )
-        except IntegrityError:
-            raise APIError(Error.ALREADY_IN_STATE, extra=["User", "invited"])
+            try:
+                # Savepoint: two concurrent invites both pass the check above, and
+                # the loser hits the partial unique constraint instead.
+                with transaction.atomic():
+                    invitation = InvitationQuery.create(
+                        organization=org, invitee=invitee, invited_by=actor, role=role
+                    )
+            except IntegrityError:
+                raise APIError(Error.ALREADY_IN_STATE, extra=["User", "invited"])
 
-        AuditService.log(
-            user=actor,
-            action=AuditService.CREATE,
-            entity=invitation,
-            old_value=None,
-            new_value=AuditService.snapshot(invitation),
-        )
-        return invitation
+            AuditService.log(
+                user=actor,
+                action=AuditService.CREATE,
+                entity=invitation,
+                old_value=None,
+                new_value=AuditService.snapshot(invitation),
+            )
+            return invitation
 
     def list_for_org(self, actor, slug: str):
         org = OrganizationQuery.get_for_member(slug, actor)
@@ -221,12 +226,13 @@ class InvitationService:
         return InvitationQuery.pending_for_org(org)
 
     def revoke(self, actor, slug: str, invitation_id) -> None:
-        org = OrganizationQuery.get_for_member(slug, actor)
-        actor_role = AccessService.assert_can_admin(actor, org.id)
-        invitation = InvitationQuery.get_pending_in_org(org, invitation_id)
-        # Withdrawing an owner invitation is as privileged as issuing one.
-        MembershipService._assert_may_touch_owner_rank(actor_role, invitation.role)
-        self._decide(invitation, actor, Invitation.Status.REVOKED, AuditService.REVOKE)
+        with transaction.atomic():
+            org = OrganizationQuery.get_for_member(slug, actor)
+            actor_role = AccessService.assert_can_admin(actor, org.id)
+            invitation = InvitationQuery.get_pending_in_org(org, invitation_id)
+            # Withdrawing an owner invitation is as privileged as issuing one.
+            MembershipService._assert_may_touch_owner_rank(actor_role, invitation.role)
+            self._decide(invitation, actor, Invitation.Status.REVOKED, AuditService.REVOKE)
 
     def accept(self, user, invitation_id) -> Invitation:
         with transaction.atomic():
@@ -252,9 +258,10 @@ class InvitationService:
         return invitation
 
     def decline(self, user, invitation_id) -> Invitation:
-        invitation = InvitationQuery.get_pending_for_invitee(invitation_id, user)
-        self._decide(invitation, user, Invitation.Status.DECLINED, AuditService.DECLINE)
-        return invitation
+        with transaction.atomic():
+            invitation = InvitationQuery.get_pending_for_invitee(invitation_id, user)
+            self._decide(invitation, user, Invitation.Status.DECLINED, AuditService.DECLINE)
+            return invitation
 
     @staticmethod
     def _decide(invitation: Invitation, actor, status: str, action: str) -> None:
@@ -289,26 +296,28 @@ class ProjectService:
     and environments with it."""
 
     def create(self, user, slug: str, name: str, key: str = None) -> Project:
-        org = OrganizationQuery.get_for_member(slug, user)
-        AccessService.assert_can_admin(user, org.id)
-        project = ProjectQuery.create(
-            organization=org, name=name, key=self._unique_key(key or name)
-        )
-        AuditService.log(
-            user=user,
-            action=AuditService.CREATE,
-            entity=project,
-            old_value=None,
-            new_value=AuditService.snapshot(project),
-        )
-        return project
+        with transaction.atomic():
+            org = OrganizationQuery.get_for_member(slug, user)
+            AccessService.assert_can_admin(user, org.id)
+            project = ProjectQuery.create(
+                organization=org, name=name, key=self._unique_key(key or name)
+            )
+            AuditService.log(
+                user=user,
+                action=AuditService.CREATE,
+                entity=project,
+                old_value=None,
+                new_value=AuditService.snapshot(project),
+            )
+            return project
 
     def delete(self, user, key: str) -> None:
-        project = ProjectQuery.get_for_member(key, user)
-        AccessService.assert_can_admin(user, project.organization_id)
-        old_snapshot = AuditService.snapshot(project)
-        ProjectQuery.delete(project)
-        AuditService.log_delete(user=user, entity=project, old_value=old_snapshot)
+        with transaction.atomic():
+            project = ProjectQuery.get_for_member(key, user)
+            AccessService.assert_can_admin(user, project.organization_id)
+            old_snapshot = AuditService.snapshot(project)
+            ProjectQuery.delete(project)
+            AuditService.log_delete(user=user, entity=project, old_value=old_snapshot)
 
     @staticmethod
     def _unique_key(source: str) -> str:

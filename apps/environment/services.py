@@ -2,6 +2,8 @@ import hashlib
 import hmac
 import secrets
 
+from django.db import transaction
+
 from apps.audit.services import AuditService
 from apps.core.errors import APIError, Error
 from apps.environment.models import Environment, EnvironmentFlag
@@ -38,19 +40,20 @@ class EnvironmentFlagService:
 
     def toggle(self, env_flag: EnvironmentFlag, user) -> EnvironmentFlag:
         """Flip the per-environment kill switch and record the change."""
-        old_snapshot = AuditService.snapshot(env_flag)
-        env_flag.is_enabled = not env_flag.is_enabled
-        EnvironmentFlagQuery.save(env_flag, update_fields=["is_enabled", "updated_at"])
+        with transaction.atomic():
+            old_snapshot = AuditService.snapshot(env_flag)
+            env_flag.is_enabled = not env_flag.is_enabled
+            EnvironmentFlagQuery.save(env_flag, update_fields=["is_enabled", "updated_at"])
 
-        self._invalidate_cache(env_flag)
-        AuditService.log(
-            user=user,
-            action=AuditService.TOGGLE,
-            entity=env_flag,
-            old_value=old_snapshot,
-            new_value=AuditService.snapshot(env_flag),
-        )
-        return env_flag
+            self._invalidate_cache(env_flag)
+            AuditService.log(
+                user=user,
+                action=AuditService.TOGGLE,
+                entity=env_flag,
+                old_value=old_snapshot,
+                new_value=AuditService.snapshot(env_flag),
+            )
+            return env_flag
 
     @staticmethod
     def _invalidate_cache(env_flag: EnvironmentFlag) -> None:
@@ -89,39 +92,41 @@ class SecureModeService:
         }
 
     def set_enabled(self, environment, user, enabled: bool):
-        old_snapshot = AuditService.snapshot(environment)
-        environment.secure_mode = enabled
-        # Generated on first enable and then kept: re-enabling must not
-        # silently invalidate every hash a backend has already issued.
-        if enabled and not environment.secure_mode_secret:
-            environment.secure_mode_secret = self._new_secret()
-        EnvironmentQuery.save(
-            environment,
-            update_fields=["secure_mode", "secure_mode_secret", "updated_at"],
-        )
-        AuditService.log(
-            user=user,
-            action=AuditService.UPDATE,
-            entity=environment,
-            old_value=old_snapshot,
-            new_value=AuditService.snapshot(environment),
-        )
-        return environment
+        with transaction.atomic():
+            old_snapshot = AuditService.snapshot(environment)
+            environment.secure_mode = enabled
+            # Generated on first enable and then kept: re-enabling must not
+            # silently invalidate every hash a backend has already issued.
+            if enabled and not environment.secure_mode_secret:
+                environment.secure_mode_secret = self._new_secret()
+            EnvironmentQuery.save(
+                environment,
+                update_fields=["secure_mode", "secure_mode_secret", "updated_at"],
+            )
+            AuditService.log(
+                user=user,
+                action=AuditService.UPDATE,
+                entity=environment,
+                old_value=old_snapshot,
+                new_value=AuditService.snapshot(environment),
+            )
+            return environment
 
     def rotate(self, environment, user):
         """Replace the secret. Every hash issued under the old one stops working
         at once — the point of rotating after a leak."""
-        old_snapshot = AuditService.snapshot(environment)
-        environment.secure_mode_secret = self._new_secret()
-        EnvironmentQuery.save(environment, update_fields=["secure_mode_secret", "updated_at"])
-        AuditService.log(
-            user=user,
-            action=AuditService.ROTATE,
-            entity=environment,
-            old_value=old_snapshot,
-            new_value=AuditService.snapshot(environment),
-        )
-        return environment
+        with transaction.atomic():
+            old_snapshot = AuditService.snapshot(environment)
+            environment.secure_mode_secret = self._new_secret()
+            EnvironmentQuery.save(environment, update_fields=["secure_mode_secret", "updated_at"])
+            AuditService.log(
+                user=user,
+                action=AuditService.ROTATE,
+                entity=environment,
+                old_value=old_snapshot,
+                new_value=AuditService.snapshot(environment),
+            )
+            return environment
 
     @staticmethod
     def assert_vouched(sdk_key, user_context: dict, supplied_hash: str) -> None:
