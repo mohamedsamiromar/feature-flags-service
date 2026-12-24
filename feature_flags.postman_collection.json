@@ -1417,6 +1417,32 @@
                   "header": [],
                   "cookie": [],
                   "body": ""
+                },
+                {
+                  "name": "409 Conflict — A prerequisite requires it",
+                  "originalRequest": {
+                    "method": "DELETE",
+                    "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{access_token}}"}]},
+                    "url": {
+                      "raw": "{{base_url}}/projects/{{project_key}}/flags/button-theme/variations/3/",
+                      "host": ["{{base_url}}"],
+                      "path": [
+                        "projects",
+                        "{{project_key}}",
+                        "flags",
+                        "button-theme",
+                        "variations",
+                        "3",
+                        ""
+                      ]
+                    }
+                  },
+                  "status": "Conflict",
+                  "code": 409,
+                  "_postman_previewlanguage": "json",
+                  "header": [],
+                  "cookie": [],
+                  "body": "{\n  \"code\": -423,\n  \"detail\": \"Flag (new-checkout) requires this variation. Change or remove that prerequisite first.\",\n  \"alert\": false\n}"
                 }
               ]
             }

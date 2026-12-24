@@ -27,7 +27,7 @@ curl -X POST http://localhost:8000/api/v1/projects/{project_key}/environments/ \
   -H "Content-Type: application/json" \
   -d '{"name": "staging"}'
 
-curl -X PATCH http://localhost:8000/api/v1/projects/{project_key}/environments/{env_id}/flags/{flag_id}/ \
+curl -X PATCH http://localhost:8000/api/v1/projects/{project_key}/environments/{env_id}/flags/{env_flag_id}/ \
   -H "Authorization: Bearer <token>" \
   -d '{"is_enabled": true, "rollout_percentage": 50}'
 ```

@@ -97,6 +97,11 @@ class Error(Enum):
         "http_status": status.HTTP_409_CONFLICT,
         "detail": _("This flag gates another flag ({}). Remove that prerequisite first."),
     }
+    VARIATION_IS_PREREQUISITE = {
+        "code": -423,
+        "http_status": status.HTTP_409_CONFLICT,
+        "detail": _("Flag ({}) requires this variation. Change or remove that prerequisite first."),
+    }
     UNKNOWN_SEGMENT = {
         "code": -414,
         "http_status": status.HTTP_400_BAD_REQUEST,

@@ -29,6 +29,27 @@ class FlagQuery:
             raise APIError(Error.INSTANCE_NOT_FOUND, extra=["Flag"])
 
     @staticmethod
+    def get_in_project_for_update(key: str, project) -> FeatureFlag:
+        """`get_in_project`, holding the flag's row until COMMIT.
+
+        For writes that add a gate on this flag, or remove or archive what a
+        gate depends on, and for writes that save the flag itself, which could
+        otherwise undo a concurrent delete or archive. Take it before the
+        checks, and use the row it returns, which is re-read after any wait
+        (ADR 0022).
+
+        `no_key`, because a plain FOR UPDATE also blocks every insert that
+        references the flag (evaluation logs included), and deadlocks two flags
+        being gated on each other.
+        """
+        try:
+            return FeatureFlag.objects.select_for_update(no_key=True).get(
+                key=key, project=project
+            )
+        except FeatureFlag.DoesNotExist:
+            raise APIError(Error.INSTANCE_NOT_FOUND, extra=["Flag"])
+
+    @staticmethod
     def list_for_project(project, include_archived: bool = False):
         qs = FeatureFlag.objects.filter(project=project).prefetch_related("rules")
         if include_archived:
@@ -244,6 +265,13 @@ class FlagPrerequisiteQuery:
     def dependents_of(flag: FeatureFlag):
         """Flags that name `flag` as a prerequisite."""
         return FeatureFlag.objects.filter(prerequisites__prerequisite_flag=flag).distinct()
+
+    @staticmethod
+    def dependents_requiring(variation: Variation):
+        """Flags gated on this one variation being served."""
+        return FeatureFlag.objects.filter(
+            prerequisites__required_variation=variation
+        ).distinct()
 
     @staticmethod
     def reaches(start: FeatureFlag, target_id: int, max_depth: int = 25) -> list:
