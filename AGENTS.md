@@ -117,7 +117,7 @@ status, so views need no `try/except`.
 8. Uncertainty fails closed. Never invert an unresolvable reference: an unknown segment, a missing prerequisite, or a `gt`/`lt` operand that won't coerce.
 9. Flag and segment `key`s are immutable after creation.
 10. Segments do not nest: `SegmentRule` forbids the segment operators.
-11. Deleting a referenced segment, or a flag that gates another, is refused with a 409 rather than left dangling.
+11. Deleting a referenced segment, a flag that gates another, or a variation a prerequisite requires, is refused with a 409 rather than left dangling.
 12. Bulk evaluation is the same engine as per-flag evaluation: it calls `evaluate` and shares `_build_flag_data`.
 13. Every writable foreign key is ownership-checked in the service, on create **and** update. A child's parent is immutable.
 14. Only an owner may grant `owner`, or change or remove an owner's membership.

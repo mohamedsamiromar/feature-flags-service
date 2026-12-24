@@ -121,7 +121,7 @@ Every result carries a `result` value (boolean, string, number, or JSON object) 
 - **Gate a flag behind another** — a flag evaluates normally only while its prerequisite serves a required variation for the same user, expressing feature dependency without duplicating the upstream flag's targeting.
 - **Compared by variation identity** — not by value, since two variations of a flag may carry the same value.
 - **Cycles rejected** — a graph walk at write time refuses any gate that would close a loop and reports the path; evaluation additionally carries the resolution chain and a depth cap, so even a cycle written directly to the database fails closed instead of recursing.
-- **Dependents protected** — deleting or archiving a flag that gates another returns `409`, since letting it through would silently switch every dependent off.
+- **Dependents protected** — deleting or archiving a flag that gates another, or deleting the variation a gate requires, returns `409`. Letting it through would silently switch every dependent off, or remove its gate.
 
 ### Multivariate flags
 
@@ -219,15 +219,15 @@ GET    /api/v1/projects/{project_key}/flags/                 List flags (?includ
 POST   /api/v1/projects/{project_key}/flags/                 Create a flag
 GET    /api/v1/projects/{project_key}/flags/{key}/           Retrieve a flag
 PATCH  /api/v1/projects/{project_key}/flags/{key}/           Update a flag (409 if archived)
-DELETE /api/v1/projects/{project_key}/flags/{key}/           Delete a flag
+DELETE /api/v1/projects/{project_key}/flags/{key}/           Delete a flag (409 if it gates another flag)
 POST   /api/v1/projects/{project_key}/flags/{key}/toggle/    Flip one environment's kill switch
-POST   /api/v1/projects/{project_key}/flags/{key}/archive/   Archive a flag
+POST   /api/v1/projects/{project_key}/flags/{key}/archive/   Archive a flag (409 if it gates another flag)
 POST   /api/v1/projects/{project_key}/flags/{key}/unarchive/ Unarchive a flag
 
 GET    .../flags/{key}/variations/                           List variations
 POST   .../flags/{key}/variations/                           Create a variation
 PATCH  .../flags/{key}/variations/{id}/                      Update a variation
-DELETE .../flags/{key}/variations/{id}/                      Delete a variation
+DELETE .../flags/{key}/variations/{id}/                      Delete a variation (409 if a prerequisite requires it)
 
 GET    .../flags/{key}/targets/                              List individual user targets
 PUT    .../flags/{key}/targets/                              Pin a user to a variation (upsert)

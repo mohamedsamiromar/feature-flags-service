@@ -8,16 +8,24 @@ its gate must stay off rather than guess its way open.
 """
 
 import pytest
+from django.db.models import RestrictedError
+from rest_framework.test import APIClient
 
+from apps.audit.models import AuditLog
 from apps.core.errors import APIError
 from apps.evaluation.services import FlagEvaluationService
-from apps.flags.models import FlagPrerequisite
+from apps.flags.models import FlagPrerequisite, FlagTarget, Variation
+from apps.flags.queries import FlagQuery, VariationQuery
 from apps.flags.services import FlagService
+from apps.organizations.models import Role
 from conftest import (
     EnvironmentFlagFactory,
     FeatureFlagFactory,
+    MembershipFactory,
     UserFactory,
     VariationFactory,
+    invalidation_state,
+    personal_project_for,
 )
 
 _service = FlagService()
@@ -407,3 +415,183 @@ class TestPrerequisiteAPI:
     def test_unknown_prerequisite_delete_returns_404(self, base, auth_client, flag):
         resp = auth_client.delete(f"{base}/{flag.key}/prerequisites/nope/")
         assert resp.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Deleting a variation a gate requires (issue #17)
+# ---------------------------------------------------------------------------
+
+# VARIATION_IS_PREREQUISITE
+_REQUIRED = -423
+
+
+@pytest.mark.django_db
+class TestDeleteRequiredVariation:
+    """The cascade used to take the gate with the variation, so the dependent
+    flag served everyone its own targeting allowed."""
+
+    def test_refused_and_nothing_changes(
+        self, user, project, environment, gated, django_capture_on_commit_callbacks
+    ):
+        flag, parent, parent_on, _ = gated
+        _service.set_target(
+            project_key=project.key, key=parent.key, user=user,
+            user_key="alice", variation_id=parent_on.id,
+        )
+        audited = AuditLog.objects.count()
+        before = invalidation_state(environment)
+
+        # The capture block runs any flush the delete queued. Without it, "nothing
+        # was invalidated" would hold whatever the delete did.
+        with django_capture_on_commit_callbacks(execute=True):
+            with pytest.raises(APIError) as refused:
+                _service.delete_variation(
+                    project_key=project.key, key=parent.key, user=user,
+                    variation_id=parent_on.id,
+                )
+
+        assert refused.value.error["code"] == _REQUIRED
+        assert flag.key in refused.value.error["detail"]
+        assert Variation.objects.filter(pk=parent_on.pk).exists()
+        assert FlagPrerequisite.objects.filter(flag=flag, required_variation=parent_on).exists()
+        assert FlagTarget.objects.filter(variation=parent_on, user_key="alice").exists()
+        assert AuditLog.objects.count() == audited
+        assert invalidation_state(environment) == before
+
+    def test_another_variation_of_the_gating_flag_can_go(self, user, project, gated):
+        flag, parent, parent_on, parent_off = gated
+        _service.delete_variation(
+            project_key=project.key, key=parent.key, user=user, variation_id=parent_off.id
+        )
+        assert not Variation.objects.filter(pk=parent_off.pk).exists()
+        assert FlagPrerequisite.objects.filter(flag=flag, required_variation=parent_on).exists()
+
+
+@pytest.mark.django_db
+class TestDeleteRequiredVariationAPI:
+    @staticmethod
+    def _url(base, parent, variation):
+        return f"{base}/{parent.key}/variations/{variation.id}/"
+
+    def test_returns_409_and_the_dependent_stays_gated(
+        self, base, auth_client, user, project, environment, gated,
+        django_capture_on_commit_callbacks,
+    ):
+        flag, parent, parent_on, _ = gated
+        with django_capture_on_commit_callbacks(execute=True):
+            _service.toggle_environment(
+                project_key=project.key, key=parent.key, user=user, env_name=environment.name
+            )
+        assert _evaluate(flag, environment) is False
+
+        with django_capture_on_commit_callbacks(execute=True):
+            resp = auth_client.delete(self._url(base, parent, parent_on))
+
+        assert resp.status_code == 409
+        assert resp.json()["code"] == _REQUIRED
+        assert flag.key in resp.json()["detail"]
+        assert _evaluate(flag, environment) is False
+
+    @pytest.mark.parametrize("release", ["remove the gate", "require another variation"])
+    def test_allowed_once_nothing_requires_it(self, base, auth_client, gated, release):
+        flag, parent, parent_on, parent_off = gated
+        gates = f"{base}/{flag.key}/prerequisites/"
+        if release == "remove the gate":
+            assert auth_client.delete(f"{gates}{parent.key}/").status_code == 204
+        else:
+            moved = auth_client.put(
+                gates, {"prerequisite_key": parent.key, "variation_id": parent_off.id},
+                format="json",
+            )
+            assert moved.status_code == 200
+
+        assert auth_client.delete(self._url(base, parent, parent_on)).status_code == 204
+        assert not Variation.objects.filter(pk=parent_on.pk).exists()
+
+    def test_another_tenants_required_variation_is_not_found(self, base, auth_client, gated):
+        """Required over there, so a check that ran before the ownership lookup
+        would answer 409 and name the other tenant's flag."""
+        _flag, parent, *_ = gated
+        stranger = UserFactory()
+        theirs = personal_project_for(stranger)
+        their_parent = FeatureFlagFactory(project=theirs, key="their-parent")
+        their_flag = FeatureFlagFactory(project=theirs, key="their-secret-flag")
+        their_variation = VariationFactory(flag=their_parent)
+        _service.add_prerequisite(
+            project_key=theirs.key, key=their_flag.key, user=stranger,
+            prerequisite_key=their_parent.key, variation_id=their_variation.id,
+        )
+
+        resp = auth_client.delete(self._url(base, parent, their_variation))
+
+        assert resp.status_code == 404
+        assert their_flag.key not in resp.content.decode()
+        assert Variation.objects.filter(pk=their_variation.pk).exists()
+
+
+@pytest.mark.django_db
+class TestLockedWritesAccessAPI:
+    """The four writes that lock the gating flag.
+
+    Each would be a 409 or a 200 for a member, so a write that skipped the role
+    check, or checked the gate first, gives something other than a 404 or 403.
+    """
+
+    @pytest.mark.parametrize("role, expected", [(None, 404), (Role.VIEWER, 403)])
+    @pytest.mark.parametrize(
+        "write", ["delete variation", "delete flag", "archive flag", "add prerequisite"]
+    )
+    def test_access_is_checked_first(self, base, project, gated, write, role, expected):
+        """Someone who may not write must not learn that the flag gates another."""
+        flag, parent, parent_on, parent_off = gated
+        caller = UserFactory()
+        if role is not None:
+            MembershipFactory(organization=project.organization, user=caller, role=role)
+        client = APIClient()
+        client.force_authenticate(caller)
+        method, path, data = {
+            "delete variation": ("delete", f"{parent.key}/variations/{parent_on.id}/", None),
+            "delete flag": ("delete", f"{parent.key}/", None),
+            "archive flag": ("post", f"{parent.key}/archive/", None),
+            # Re-points the existing gate, which a member may do.
+            "add prerequisite": (
+                "put", f"{flag.key}/prerequisites/",
+                {"prerequisite_key": parent.key, "variation_id": parent_off.id},
+            ),
+        }[write]
+
+        resp = getattr(client, method)(f"{base}/{path}", data, format="json")
+
+        assert resp.status_code == expected
+        assert flag.key not in resp.content.decode()
+        parent.refresh_from_db()
+        assert not parent.is_archived
+        gate = FlagPrerequisite.objects.get(flag=flag)
+        assert gate.required_variation_id == parent_on.id
+
+
+@pytest.mark.django_db
+class TestRequiredVariationBackstop:
+    """`on_delete=RESTRICT`, for deletes that never reach the service's check."""
+
+    def test_a_delete_that_skips_the_service_is_refused(self, gated):
+        flag, _parent, parent_on, _ = gated
+        with pytest.raises(RestrictedError):
+            VariationQuery.delete(parent_on)
+        assert FlagPrerequisite.objects.filter(flag=flag, required_variation=parent_on).exists()
+
+    @pytest.mark.parametrize("doomed", ["gating flag", "project", "organization"])
+    def test_deleting_the_whole_thing_still_works(self, auth_client, project, gated, doomed):
+        """Why RESTRICT and not PROTECT: PROTECT refuses even when the gate is
+        being deleted too, so no project with a gate could ever be deleted."""
+        _flag, parent, *_ = gated
+        if doomed == "gating flag":
+            # The service refuses this one by design, so go below it.
+            FlagQuery.delete(parent)
+        else:
+            url = {
+                "project": f"/api/v1/projects/{project.key}/",
+                "organization": f"/api/v1/organizations/{project.organization.slug}/",
+            }[doomed]
+            assert auth_client.delete(url).status_code == 204
+        assert not FlagPrerequisite.objects.exists()

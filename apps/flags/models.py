@@ -201,9 +201,13 @@ class FlagPrerequisite(BaseModel):
         on_delete=models.CASCADE,
         related_name="dependents",
     )
+    # RESTRICT backs up the check in `FlagService.delete_variation`: losing the
+    # gate with the variation would open the dependent flag. Not PROTECT, which
+    # refuses even when the gate is being deleted too, so no project with a gate
+    # could be deleted.
     required_variation = models.ForeignKey(
         Variation,
-        on_delete=models.CASCADE,
+        on_delete=models.RESTRICT,
         related_name="required_by",
     )
 

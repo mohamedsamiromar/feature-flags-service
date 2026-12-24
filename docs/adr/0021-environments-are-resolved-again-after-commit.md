@@ -4,6 +4,8 @@
 [0020](0020-atomic-writes-and-deferred-invalidation.md): "Callers still resolve env ids
 eagerly, inside the transaction" is no longer the whole rule. Deferral, the single flush and
 advance-then-bump stand.
+Superseded in part by [0022](0022-lock-the-gating-flag.md): the known case of deleting a
+variation that a prerequisite requires is closed.
 
 ## Context
 

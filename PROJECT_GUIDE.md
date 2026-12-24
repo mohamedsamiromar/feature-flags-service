@@ -265,7 +265,7 @@ which resolves the project, asserts role, and invalidates caches.
 | `GET /flags/{key}/variations/` | List a flag's variations. | `VariationQuery` |
 | `POST /flags/{key}/variations/` | Add a named typed variation. Invalidates caches; audited. | `FlagService.create_variation` |
 | `PATCH /flags/{key}/variations/{id}/` | Edit name/type/value. Audited. | `FlagService.update_variation` |
-| `DELETE /flags/{key}/variations/{id}/` | Remove it. Cascades to any target or prerequisite pointing at it. Audited. | `FlagService.delete_variation` |
+| `DELETE /flags/{key}/variations/{id}/` | Remove it. Cascades to any target pointing at it. Refused with 409 `VARIATION_IS_PREREQUISITE` while another flag's prerequisite requires it. Audited. | `FlagService.delete_variation` |
 
 **Individual targeting**
 
@@ -595,7 +595,7 @@ POST   flags/{key}/toggle/                                  body: {"environment"
 GET    flags/{key}/variations/
 POST   flags/{key}/variations/
 PATCH  flags/{key}/variations/{id}/
-DELETE flags/{key}/variations/{id}/
+DELETE flags/{key}/variations/{id}/                         (409 if a prerequisite requires it)
 GET    flags/{key}/targets/
 PUT    flags/{key}/targets/                                 201 create / 200 update
 DELETE flags/{key}/targets/{user_key}/

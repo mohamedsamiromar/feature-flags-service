@@ -4,7 +4,8 @@
 [0013](0013-invalidation-by-generation.md): its consequence "Never invalidate inside
 `transaction.atomic()`" no longer applies. The generation design stands.
 Superseded in part by [0021](0021-environments-are-resolved-again-after-commit.md): when
-environments are resolved.
+environments are resolved; and by [0022](0022-lock-the-gating-flag.md): `delete_flag` no longer
+races `add_prerequisite`.
 
 ## Context
 

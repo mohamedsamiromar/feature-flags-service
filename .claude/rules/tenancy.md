@@ -43,6 +43,17 @@ Every writable foreign key is ownership-checked in the service, on create **and*
   authorized against the destination only, so it would let a viewer strip targeting from a
   flag they cannot edit.
 
+## Prerequisite gates
+
+A write that adds a gate, or that deletes or archives what a gate depends on, fetches the
+**gating** flag with `FlagQuery.get_in_project_for_update` before its checks, so neither side
+can commit between the other's check and its write. Without it a gate can be silently lost, and
+the dependent flag fails open.
+
+A write that saves the flag row itself (`update_flag`, `rollback`, `unarchive_flag`) fetches it
+the same way. Without it, a save that waited for `delete_flag` inserts the flag again, without
+its gates. Why, for both: [ADR 0022](../../docs/adr/0022-lock-the-gating-flag.md).
+
 ## Owner rank
 
 Only an owner may grant `owner`, or change or remove an owner's membership

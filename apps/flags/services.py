@@ -73,7 +73,8 @@ class FlagService:
     # TypeError (a 500), not a validation error.
     def update_flag(self, project_key: str, flag_key: str, user, **kwargs) -> FeatureFlag:
         with transaction.atomic():
-            flag = self._flag(project_key, user, flag_key, write=True)
+            project = self._project(project_key, user, write=True)
+            flag = FlagQuery.get_in_project_for_update(flag_key, project)
             self._assert_active(flag)
             # A flag's key is its identity: SDK calls, cache keys, and every
             # FlagVersion snapshot are addressed by it. Renaming would silently
@@ -101,7 +102,8 @@ class FlagService:
 
     def delete_flag(self, project_key: str, key: str, user) -> None:
         with transaction.atomic():
-            flag = self._flag(project_key, user, key, write=True)
+            project = self._project(project_key, user, write=True)
+            flag = FlagQuery.get_in_project_for_update(key, project)
             self._assert_not_a_prerequisite(flag)
             old_snapshot = AuditService.snapshot(flag)
             # Capture the cache coordinates before the delete cascades the
@@ -118,7 +120,8 @@ class FlagService:
 
     def archive_flag(self, project_key: str, key: str, user) -> FeatureFlag:
         with transaction.atomic():
-            flag = self._flag(project_key, user, key, write=True)
+            project = self._project(project_key, user, write=True)
+            flag = FlagQuery.get_in_project_for_update(key, project)
             if flag.is_archived:
                 raise APIError(Error.ALREADY_IN_STATE, extra=["Flag", "archived"])
             # Archiving pulls the flag out of evaluation, so anything gated behind
@@ -139,7 +142,8 @@ class FlagService:
 
     def unarchive_flag(self, project_key: str, key: str, user) -> FeatureFlag:
         with transaction.atomic():
-            flag = self._flag(project_key, user, key, write=True)
+            project = self._project(project_key, user, write=True)
+            flag = FlagQuery.get_in_project_for_update(key, project)
             if not flag.is_archived:
                 raise APIError(Error.ALREADY_IN_STATE, extra=["Flag", "active"])
             old_snapshot = AuditService.snapshot(flag)
@@ -196,7 +200,8 @@ class FlagService:
         Variation references that no longer exist are dropped to None.
         """
         with transaction.atomic():
-            flag = self._flag(project_key, user, key, write=True)
+            project = self._project(project_key, user, write=True)
+            flag = FlagQuery.get_in_project_for_update(key, project)
             self._assert_active(flag)
 
             version = FlagVersionQuery.get(flag, version_no)
@@ -265,8 +270,10 @@ class FlagService:
 
     def delete_variation(self, project_key: str, key: str, user, variation_id) -> None:
         with transaction.atomic():
-            flag = self._flag(project_key, user, key, write=True)
+            project = self._project(project_key, user, write=True)
+            flag = FlagQuery.get_in_project_for_update(key, project)
             variation = VariationQuery.get_for_flag(flag, variation_id)
+            self._assert_variation_not_required(variation)
             old_snapshot = AuditService.snapshot(variation)
             VariationQuery.delete(variation)
             self.invalidate_flag_caches(flag)
@@ -352,7 +359,11 @@ class FlagService:
                 raise APIError(Error.CIRCULAR_PREREQUISITE, extra=[key])
 
             # Project-scoped lookup: a flag in another project is simply not found.
-            prerequisite_flag = FlagQuery.get_in_project(prerequisite_key, flag.project)
+            # Locked before the checks below, so the flag and its variation can't
+            # be deleted or archived between them and our COMMIT.
+            prerequisite_flag = FlagQuery.get_in_project_for_update(
+                prerequisite_key, flag.project
+            )
             self._assert_active(prerequisite_flag)
 
             # The required variation must belong to the PREREQUISITE, not to the
@@ -476,13 +487,25 @@ class FlagService:
     def _assert_not_a_prerequisite(flag: FeatureFlag) -> None:
         """Refuse to remove a flag other flags are gated behind.
 
-        Letting it go would silently switch every dependent off (they fail
-        closed when a gate is unreachable), which is a surprising way to learn
-        about a dependency.
+        Archiving it would silently switch every dependent off, because a gate
+        that can't be reached fails closed. Deleting it would take the gates
+        with it, and the dependents would then serve everyone their own
+        targeting allows: they fail open.
         """
         dependent = FlagPrerequisiteQuery.dependents_of(flag).first()
         if dependent is not None:
             raise APIError(Error.FLAG_IS_PREREQUISITE, extra=[dependent.key])
+
+    @staticmethod
+    def _assert_variation_not_required(variation) -> None:
+        """Refuse to delete a variation another flag's gate requires.
+
+        The gate would go with it, and the dependent flag would then serve
+        everyone its own targeting allows: it fails open, not closed.
+        """
+        dependent = FlagPrerequisiteQuery.dependents_requiring(variation).first()
+        if dependent is not None:
+            raise APIError(Error.VARIATION_IS_PREREQUISITE, extra=[dependent.key])
 
     # ------------------------------------------------------------------
     # Internal helpers (pure logic — no ORM)
